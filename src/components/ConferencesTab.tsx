@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { apiRequest } from '../api';
 import { ConferenceSlot, Student, User } from '../types';
 import { CheckIcon, CloseIcon, PlusIcon, TrashIcon } from './Icons';
@@ -38,6 +38,22 @@ export const ConferencesTab: React.FC<ConferencesTabProps> = ({
   const [teacherId, setTeacherId] = useState<number>(teachers[0]?.id || user.id);
   const [completingSlotId, setCompletingSlotId] = useState<number | null>(null);
   const [meetingNotes, setMeetingNotes] = useState('');
+
+  useEffect(() => {
+    if (activeStudent) {
+      setBookStudentId(activeStudent.id);
+    } else if (students.length > 0) {
+      setBookStudentId(students[0].id);
+    } else {
+      setBookStudentId(0);
+    }
+  }, [activeStudent, students]);
+
+  useEffect(() => {
+    if (teachers.length > 0 && !teachers.some((t) => t.id === teacherId)) {
+      setTeacherId(teachers[0].id);
+    }
+  }, [teachers, teacherId]);
 
   const bookedOrPast = slots.filter((s) => s.status !== 'Available');
   const available = slots.filter((s) => s.status === 'Available');
@@ -97,6 +113,10 @@ export const ConferencesTab: React.FC<ConferencesTabProps> = ({
 
   const handleCreateSlot = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (endTime <= startTime) {
+      onNotify('End time must be later than start time', true);
+      return;
+    }
     setSubmitting(true);
     try {
       await apiRequest('/api/conferences', {
@@ -319,7 +339,13 @@ export const ConferencesTab: React.FC<ConferencesTabProps> = ({
                 </div>
               )}
 
-              {user.role === 'parent' && (
+              {user.role === 'parent' && students.length === 0 && (
+                <div style={{ marginTop: 10, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  Link a child from Overview to book a conference slot.
+                </div>
+              )}
+
+              {user.role === 'parent' && students.length > 0 && (
                 bookingSlotId === slot.id ? (
                   <form onSubmit={(e) => handleBook(e, slot.id)} className="stack" style={{ gap: 10, marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
                     <div className="field">

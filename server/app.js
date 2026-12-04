@@ -14,6 +14,22 @@ function sanitizeUser(user) {
   return rest;
 }
 
+function runInTransaction(db, fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore rollback errors if transaction was already closed
+    }
+    throw err;
+  }
+}
+
 export function createApp(db, options = {}) {
   const app = express();
   app.use(cors());
@@ -154,6 +170,23 @@ export function createApp(db, options = {}) {
     }
   };
 
+  const canAccessClass = (user, classId) => {
+    const cls = db.prepare('SELECT * FROM classes WHERE id = ?').get(classId);
+    if (!cls) return { ok: false, status: 404, error: 'Class not found' };
+    if (user.role === 'admin') return { ok: true, schoolClass: cls };
+    if (user.role === 'teacher') {
+      ensureTeacherHasClasses(user.id);
+      const teaches = db
+        .prepare('SELECT 1 FROM teacher_classes WHERE teacher_id = ? AND class_id = ?')
+        .get(user.id, classId);
+      if (!teaches) {
+        return { ok: false, status: 403, error: 'You may only manage classes you teach' };
+      }
+      return { ok: true, schoolClass: cls };
+    }
+    return { ok: false, status: 403, error: 'Insufficient permissions for this class' };
+  };
+
   const canAccessStudent = (user, studentId) => {
     const student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
     if (!student) return { ok: false, status: 404, error: 'Student not found' };
@@ -262,6 +295,17 @@ export function createApp(db, options = {}) {
     `).run(req.user.id, cls.id, cleanSubject);
 
     res.status(201).json({ schoolClass: { ...cls, teaching_subject: cleanSubject } });
+  });
+
+  app.delete('/api/teacher/classes/:classId', requireAuth, requireRole('teacher', 'admin'), (req, res) => {
+    const classId = Number(req.params.classId);
+    const info = db
+      .prepare('DELETE FROM teacher_classes WHERE teacher_id = ? AND class_id = ?')
+      .run(req.user.id, classId);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: 'Class assignment not found' });
+    }
+    res.json({ ok: true });
   });
 
   app.get('/api/portal/bootstrap', requireAuth, (req, res) => {
@@ -454,8 +498,8 @@ export function createApp(db, options = {}) {
     if (Number.isNaN(numScore) || Number.isNaN(numMax) || numMax <= 0 || numScore < 0 || numScore > numMax) {
       return res.status(400).json({ error: 'Score must be between 0 and max_score' });
     }
-    const student = db.prepare('SELECT id FROM students WHERE id = ?').get(Number(student_id));
-    if (!student) return res.status(404).json({ error: 'Student not found' });
+    const access = canAccessStudent(req.user, Number(student_id));
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
 
     const letter = computeLetterGrade(numScore, numMax);
     const dateStr = graded_at || new Date().toISOString().slice(0, 10);
@@ -484,6 +528,9 @@ export function createApp(db, options = {}) {
     const gradeId = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM grades WHERE id = ?').get(gradeId);
     if (!existing) return res.status(404).json({ error: 'Grade entry not found' });
+
+    const access = canAccessStudent(req.user, existing.student_id);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
 
     const {
       subject = existing.subject,
@@ -523,8 +570,12 @@ export function createApp(db, options = {}) {
   });
 
   app.delete('/api/grades/:id', requireAuth, requireRole('teacher', 'admin'), (req, res) => {
-    const info = db.prepare('DELETE FROM grades WHERE id = ?').run(Number(req.params.id));
-    if (info.changes === 0) return res.status(404).json({ error: 'Grade entry not found' });
+    const existing = db.prepare('SELECT * FROM grades WHERE id = ?').get(Number(req.params.id));
+    if (!existing) return res.status(404).json({ error: 'Grade entry not found' });
+    const access = canAccessStudent(req.user, existing.student_id);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+    db.prepare('DELETE FROM grades WHERE id = ?').run(existing.id);
     res.json({ ok: true });
   });
 
@@ -534,6 +585,9 @@ export function createApp(db, options = {}) {
     if (!classId || !date) {
       return res.status(400).json({ error: 'class_id and date query parameters are required' });
     }
+    const clsAccess = canAccessClass(req.user, classId);
+    if (!clsAccess.ok) return res.status(clsAccess.status).json({ error: clsAccess.error });
+
     const records = db.prepare(`
       SELECT a.*
       FROM attendance a
@@ -556,27 +610,26 @@ export function createApp(db, options = {}) {
     `);
 
     if (Array.isArray(records) && date) {
-      const tx = db.transaction((items) => {
-        for (const item of items) {
-          if (!validStatuses.includes(item.status)) {
-            throw new Error(`Invalid status: ${item.status}`);
-          }
+      for (const item of records) {
+        if (!validStatuses.includes(item.status)) {
+          return res.status(400).json({ error: `Invalid status: ${item.status}` });
+        }
+        const access = canAccessStudent(req.user, Number(item.student_id));
+        if (!access.ok) return res.status(access.status).json({ error: access.error });
+      }
+      runInTransaction(db, () => {
+        for (const item of records) {
           upsertStmt.run(Number(item.student_id), String(date), item.status, item.note || null, req.user.id);
         }
       });
-      try {
-        tx(records);
-        return res.json({ ok: true, count: records.length });
-      } catch (err) {
-        return res.status(400).json({ error: err.message });
-      }
+      return res.json({ ok: true, count: records.length });
     }
 
     if (!student_id || !date || !validStatuses.includes(status)) {
       return res.status(400).json({ error: 'Valid student_id, date, and status are required' });
     }
-    const student = db.prepare('SELECT id FROM students WHERE id = ?').get(Number(student_id));
-    if (!student) return res.status(404).json({ error: 'Student not found' });
+    const access = canAccessStudent(req.user, Number(student_id));
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
 
     upsertStmt.run(Number(student_id), String(date), status, note || null, req.user.id);
     const updated = db.prepare(`
@@ -608,15 +661,25 @@ export function createApp(db, options = {}) {
     res.status(201).json({ leaveRequest: created });
   });
 
-  app.get('/api/leave-requests', requireAuth, requireRole('teacher', 'admin'), (_req, res) => {
-    const list = db.prepare(`
-      SELECT lr.*, s.name AS student_name, c.name AS class_name, p.name AS parent_name
-      FROM leave_requests lr
-      JOIN students s ON lr.student_id = s.id
-      JOIN classes c ON s.class_id = c.id
-      JOIN users p ON lr.parent_id = p.id
-      ORDER BY CASE lr.status WHEN 'Pending' THEN 0 ELSE 1 END, lr.created_at DESC
-    `).all();
+  app.get('/api/leave-requests', requireAuth, requireRole('teacher', 'admin'), (req, res) => {
+    const list = req.user.role === 'teacher'
+      ? db.prepare(`
+          SELECT lr.*, s.name AS student_name, c.name AS class_name, p.name AS parent_name
+          FROM leave_requests lr
+          JOIN students s ON lr.student_id = s.id
+          JOIN classes c ON s.class_id = c.id
+          JOIN users p ON lr.parent_id = p.id
+          WHERE s.class_id IN (SELECT class_id FROM teacher_classes WHERE teacher_id = ?)
+          ORDER BY CASE lr.status WHEN 'Pending' THEN 0 ELSE 1 END, lr.created_at DESC
+        `).all(req.user.id)
+      : db.prepare(`
+          SELECT lr.*, s.name AS student_name, c.name AS class_name, p.name AS parent_name
+          FROM leave_requests lr
+          JOIN students s ON lr.student_id = s.id
+          JOIN classes c ON s.class_id = c.id
+          JOIN users p ON lr.parent_id = p.id
+          ORDER BY CASE lr.status WHEN 'Pending' THEN 0 ELSE 1 END, lr.created_at DESC
+        `).all();
     res.json({ leaveRequests: list });
   });
 
@@ -628,9 +691,43 @@ export function createApp(db, options = {}) {
     const existing = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(Number(req.params.id));
     if (!existing) return res.status(404).json({ error: 'Leave request not found' });
 
-    db.prepare(`
-      UPDATE leave_requests SET status = ?, teacher_note = ? WHERE id = ?
-    `).run(status, teacher_note ? String(teacher_note).trim() : null, existing.id);
+    const access = canAccessStudent(req.user, existing.student_id);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+    const noteText = teacher_note ? String(teacher_note).trim() : null;
+    runInTransaction(db, () => {
+      db.prepare(`
+        UPDATE leave_requests SET status = ?, teacher_note = ? WHERE id = ?
+      `).run(status, noteText, existing.id);
+
+      if (status === 'Approved') {
+        const start = new Date(`${existing.date_from}T00:00:00Z`);
+        const end = new Date(`${existing.date_to}T00:00:00Z`);
+        if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && end >= start) {
+          const upsertExcused = db.prepare(`
+            INSERT INTO attendance (student_id, date, status, note, marked_by)
+            VALUES (?, ?, 'Excused', ?, ?)
+            ON CONFLICT(student_id, date) DO UPDATE SET
+              status = 'Excused',
+              note = excluded.note,
+              marked_by = excluded.marked_by
+          `);
+          const cur = new Date(start);
+          let guard = 0;
+          while (cur <= end && guard < 31) {
+            const iso = cur.toISOString().slice(0, 10);
+            upsertExcused.run(
+              existing.student_id,
+              iso,
+              `Approved leave: ${existing.reason}`,
+              req.user.id
+            );
+            cur.setUTCDate(cur.getUTCDate() + 1);
+            guard += 1;
+          }
+        }
+      }
+    });
 
     const updated = db.prepare(`
       SELECT lr.*, s.name AS student_name, p.name AS parent_name
@@ -647,8 +744,8 @@ export function createApp(db, options = {}) {
     if (!class_id || !subject || !title || !description || !due_date) {
       return res.status(400).json({ error: 'class_id, subject, title, description, and due_date are required' });
     }
-    const cls = db.prepare('SELECT id FROM classes WHERE id = ?').get(Number(class_id));
-    if (!cls) return res.status(404).json({ error: 'Class not found' });
+    const clsAccess = canAccessClass(req.user, Number(class_id));
+    if (!clsAccess.ok) return res.status(clsAccess.status).json({ error: clsAccess.error });
 
     const info = db.prepare(`
       INSERT INTO assignments (class_id, teacher_id, subject, title, description, due_date)
@@ -670,8 +767,12 @@ export function createApp(db, options = {}) {
   });
 
   app.delete('/api/assignments/:id', requireAuth, requireRole('teacher', 'admin'), (req, res) => {
-    const info = db.prepare('DELETE FROM assignments WHERE id = ?').run(Number(req.params.id));
-    if (info.changes === 0) return res.status(404).json({ error: 'Assignment not found' });
+    const existing = db.prepare('SELECT * FROM assignments WHERE id = ?').get(Number(req.params.id));
+    if (!existing) return res.status(404).json({ error: 'Assignment not found' });
+    const clsAccess = canAccessClass(req.user, existing.class_id);
+    if (!clsAccess.ok) return res.status(clsAccess.status).json({ error: clsAccess.error });
+
+    db.prepare('DELETE FROM assignments WHERE id = ?').run(existing.id);
     res.json({ ok: true });
   });
 
@@ -722,13 +823,58 @@ export function createApp(db, options = {}) {
 
     const contacts = req.user.role === 'parent'
       ? db.prepare(`
-          SELECT id, name, email, role, avatar_color, subject_specialty
-          FROM users WHERE role IN ('teacher', 'admin') ORDER BY role DESC, name
-        `).all()
-      : db.prepare(`
-          SELECT id, name, email, role, avatar_color, phone
-          FROM users WHERE id != ? ORDER BY role, name
-        `).all(req.user.id);
+          SELECT DISTINCT u.id, u.name, u.email, u.role, u.avatar_color, u.subject_specialty
+          FROM users u
+          WHERE u.id != ? AND (
+            u.role = 'admin'
+            OR u.id IN (
+              SELECT tc.teacher_id
+              FROM teacher_classes tc
+              JOIN students st ON st.class_id = tc.class_id
+              WHERE st.parent_id = ?
+            )
+            OR u.id IN (
+              SELECT c.homeroom_teacher_id
+              FROM classes c
+              JOIN students st ON st.class_id = c.id
+              WHERE st.parent_id = ? AND c.homeroom_teacher_id IS NOT NULL
+            )
+            OR u.id IN (
+              SELECT sender_id FROM messages WHERE receiver_id = ?
+              UNION
+              SELECT receiver_id FROM messages WHERE sender_id = ?
+            )
+            OR (
+              (SELECT COUNT(*) FROM students WHERE parent_id = ?) = 0
+              AND u.role IN ('teacher', 'admin')
+            )
+          )
+          ORDER BY u.role DESC, u.name
+        `).all(req.user.id, req.user.id, req.user.id, req.user.id, req.user.id, req.user.id)
+      : req.user.role === 'teacher'
+        ? db.prepare(`
+            SELECT DISTINCT u.id, u.name, u.email, u.role, u.avatar_color, u.phone, u.subject_specialty
+            FROM users u
+            WHERE u.id != ? AND (
+              u.role IN ('teacher', 'admin')
+              OR u.id IN (
+                SELECT st.parent_id
+                FROM students st
+                JOIN teacher_classes tc ON tc.class_id = st.class_id
+                WHERE tc.teacher_id = ?
+              )
+              OR u.id IN (
+                SELECT sender_id FROM messages WHERE receiver_id = ?
+                UNION
+                SELECT receiver_id FROM messages WHERE sender_id = ?
+              )
+            )
+            ORDER BY u.role, u.name
+          `).all(req.user.id, req.user.id, req.user.id, req.user.id)
+        : db.prepare(`
+            SELECT id, name, email, role, avatar_color, phone, subject_specialty
+            FROM users WHERE id != ? ORDER BY role, name
+          `).all(req.user.id);
 
     res.json({ messages, contacts });
   });
@@ -794,6 +940,9 @@ export function createApp(db, options = {}) {
     const { date, start_time, end_time, mode, location_or_link, teacher_id } = req.body || {};
     if (!date || !start_time || !end_time || !['In-Person', 'Video Call'].includes(mode) || !location_or_link) {
       return res.status(400).json({ error: 'date, start_time, end_time, mode, and location_or_link are required' });
+    }
+    if (String(end_time) <= String(start_time)) {
+      return res.status(400).json({ error: 'End time must be later than start time' });
     }
     const targetTeacherId = req.user.role === 'admin' && teacher_id ? Number(teacher_id) : req.user.id;
     const info = db.prepare(`
@@ -871,6 +1020,9 @@ export function createApp(db, options = {}) {
     if (!['complete', 'cancel'].includes(action)) {
       return res.status(400).json({ error: 'action must be complete or cancel' });
     }
+    if (slot.status !== 'Booked') {
+      return res.status(409).json({ error: `Cannot ${action} a conference that is currently ${slot.status}` });
+    }
     const nextStatus = action === 'complete' ? 'Completed' : 'Cancelled';
     db.prepare(`
       UPDATE conference_slots SET status = ?, meeting_notes = ? WHERE id = ?
@@ -924,13 +1076,13 @@ export function createApp(db, options = {}) {
     res.json({ ok: true });
   });
 
-  app.post('/api/admin/students', requireAuth, requireRole('admin'), (req, res) => {
+  const createStudentHandler = (req, res) => {
     const { name, roll_number, class_id, parent_id, dob, house = 'Cedar' } = req.body || {};
     if (!name || !roll_number || !class_id || !parent_id || !dob) {
       return res.status(400).json({ error: 'name, roll_number, class_id, parent_id, and dob are required' });
     }
-    const cls = db.prepare('SELECT id FROM classes WHERE id = ?').get(Number(class_id));
-    if (!cls) return res.status(404).json({ error: 'Selected class not found' });
+    const clsAccess = canAccessClass(req.user, Number(class_id));
+    if (!clsAccess.ok) return res.status(clsAccess.status).json({ error: clsAccess.error });
     const parent = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'parent'").get(Number(parent_id));
     if (!parent) return res.status(404).json({ error: 'Selected parent account not found' });
 
@@ -951,6 +1103,22 @@ export function createApp(db, options = {}) {
       }
       throw err;
     }
+  };
+
+  app.post('/api/students', requireAuth, requireRole('teacher', 'admin'), createStudentHandler);
+  app.post('/api/admin/students', requireAuth, requireRole('admin'), createStudentHandler);
+
+  app.delete('/api/students/:id', requireAuth, requireRole('teacher', 'admin'), (req, res) => {
+    const studentId = Number(req.params.id);
+    const access = canAccessStudent(req.user, studentId);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    db.prepare('DELETE FROM students WHERE id = ?').run(studentId);
+    res.json({ ok: true });
+  });
+
+  app.use('/api', (err, _req, res, _next) => {
+    const status = typeof err?.status === 'number' ? err.status : 500;
+    res.status(status).json({ error: err?.message || 'Internal server error' });
   });
 
   if (options.serveStatic !== false) {

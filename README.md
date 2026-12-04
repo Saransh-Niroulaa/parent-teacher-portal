@@ -164,19 +164,20 @@ npm run typecheck
 npm run build
 npm test
 ```
-`server/tests/api.test.js` runs **10 integration tests** covering:
+`server/tests/api.test.js` runs **11 integration tests** covering:
 - Unauthenticated `401` enforcement
 - Linking Clerk identities to seeded parent, teacher, and admin accounts
-- Auto-provisioning new Clerk users and `POST /api/auth/role` switching (`409` guard when children are linked)
+- Auto-provisioning new Clerk users, `POST /api/auth/role` switching, `POST /api/teacher/classes`, `DELETE /api/teacher/classes/:classId`, and teacher cross-class `403` isolation
+- Parent child-linking (`POST /api/parent/link-student`) with DOB check (`404` on mismatch)
 - Parent child-scoping and `403` isolation across families
 - Grade creation, editing (`PATCH`), letter-grade computation, and parent `403` guards
-- Attendance class/date lookup (`GET /api/attendance`)
+- Attendance class/date lookup (`GET /api/attendance`) and automatic `'Excused'` attendance creation when approving leave requests
 - Leave request date validation (`400`), creation, and teacher approval
-- Conference booking, `409` double-booking guard, and slot deletion
+- Conference time validation (`400`), booking, `409` double-booking & invalid transition guards, and slot deletion
 - Direct messaging and assignment/announcement deletion
-- Admin student enrollment and `404` foreign-key checks
+- Teacher/Admin student enrollment (`POST /api/students`, `DELETE /api/students/:id`) and `404` foreign-key checks
 
 ---
 
 ## Build System Note (Windows)
-`package.json` still lists `vite` in `devDependencies` alongside `vite.config.ts` from initial scaffolding, while `npm run build` and `npm run dev` use **`scripts/build.mjs` (`esbuild-wasm`)**. On Windows environments with strict Application Control policies that block unsigned native `.node` addons (such as `@rollup/rollup-win32-x64-msvc`), `esbuild-wasm` executes purely inside Node's WebAssembly runtime with no native binary dependencies.
+`npm run build` and `npm run dev` use **`scripts/build.mjs` (`esbuild-wasm`)**. On Windows environments with strict Application Control policies that block unsigned native `.node` or `.exe` binaries, `esbuild-wasm` executes purely inside Node's WebAssembly runtime with no native binary dependencies.

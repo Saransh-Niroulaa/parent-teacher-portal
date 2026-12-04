@@ -91,6 +91,16 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     }
   };
 
+  const handleRemoveClass = async (classId: number, className: string) => {
+    try {
+      await apiRequest(`/api/teacher/classes/${classId}`, { method: 'DELETE' });
+      onNotify(`Removed ${className} from your classes`);
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to remove class', true);
+    }
+  };
+
   if (loadingSummary && !summary && !isStaff) {
     return (
       <div className="stack" aria-busy="true" aria-label="Loading student summary">
@@ -225,12 +235,23 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             {activeClass && (
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8, flexWrap: 'wrap' }}>
-                  <h3 style={{ fontSize: '0.98rem' }}>
-                    Students in {activeClass.name} ({classStudents.length})
-                  </h3>
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                    Select any student to inspect or update their grades, attendance, and messages
-                  </span>
+                  <div>
+                    <h3 style={{ fontSize: '0.98rem' }}>
+                      Students in {activeClass.name} ({classStudents.length})
+                    </h3>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                      Select any student to inspect or update their grades, attendance, and messages
+                    </span>
+                  </div>
+                  {user.role === 'teacher' && classes.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-danger-ghost btn-sm"
+                      onClick={() => handleRemoveClass(activeClass.id, activeClass.name)}
+                    >
+                      <TrashIcon /> Leave class
+                    </button>
+                  )}
                 </div>
                 <div className="surface table-wrap">
                   <table className="data-table">

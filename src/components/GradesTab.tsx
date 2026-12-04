@@ -14,6 +14,7 @@ interface GradesTabProps {
 export const GradesTab: React.FC<GradesTabProps> = ({ user, student, grades, onRefresh, onNotify }) => {
   const canEdit = user.role === 'teacher' || user.role === 'admin';
   const [subjectFilter, setSubjectFilter] = useState('All');
+  const [termFilter, setTermFilter] = useState('All');
   const [showForm, setShowForm] = useState(false);
   const [editingGradeId, setEditingGradeId] = useState<number | null>(null);
 
@@ -30,9 +31,19 @@ export const GradesTab: React.FC<GradesTabProps> = ({ user, student, grades, onR
     return ['All', ...unique];
   }, [grades]);
 
+  const terms = useMemo(() => {
+    const unique = Array.from(new Set(grades.map((g) => g.term)));
+    return ['All', ...unique];
+  }, [grades]);
+
+  const termScopedGrades = useMemo(() => {
+    if (termFilter === 'All') return grades;
+    return grades.filter((g) => g.term === termFilter);
+  }, [grades, termFilter]);
+
   const subjectAverages = useMemo(() => {
     const map = new Map<string, { totalPct: number; count: number }>();
-    for (const g of grades) {
+    for (const g of termScopedGrades) {
       const pct = (g.score / g.max_score) * 100;
       const cur = map.get(g.subject) || { totalPct: 0, count: 0 };
       map.set(g.subject, { totalPct: cur.totalPct + pct, count: cur.count + 1 });
@@ -42,12 +53,12 @@ export const GradesTab: React.FC<GradesTabProps> = ({ user, student, grades, onR
       avg: Math.round((v.totalPct / v.count) * 10) / 10,
       count: v.count,
     }));
-  }, [grades]);
+  }, [termScopedGrades]);
 
   const filteredGrades = useMemo(() => {
-    if (subjectFilter === 'All') return grades;
-    return grades.filter((g) => g.subject === subjectFilter);
-  }, [grades, subjectFilter]);
+    if (subjectFilter === 'All') return termScopedGrades;
+    return termScopedGrades.filter((g) => g.subject === subjectFilter);
+  }, [termScopedGrades, subjectFilter]);
 
   const startCreate = () => {
     setEditingGradeId(null);
@@ -222,17 +233,34 @@ export const GradesTab: React.FC<GradesTabProps> = ({ user, student, grades, onR
       <div className="surface">
         <div className="surface-header">
           <h2 style={{ fontSize: '1.05rem' }}>All Assessments</h2>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {subjects.map((subj) => (
-              <button
-                key={subj}
-                type="button"
-                className={`btn btn-sm ${subjectFilter === subj ? 'btn-primary' : ''}`}
-                onClick={() => setSubjectFilter(subj)}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {terms.length > 2 && (
+              <select
+                aria-label="Filter by term"
+                className="select"
+                style={{ width: 'auto', padding: '5px 10px' }}
+                value={termFilter}
+                onChange={(e) => setTermFilter(e.target.value)}
               >
-                {subj}
-              </button>
-            ))}
+                {terms.map((t) => (
+                  <option key={t} value={t}>
+                    {t === 'All' ? 'All terms' : t}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {subjects.map((subj) => (
+                <button
+                  key={subj}
+                  type="button"
+                  className={`btn btn-sm ${subjectFilter === subj ? 'btn-primary' : ''}`}
+                  onClick={() => setSubjectFilter(subj)}
+                >
+                  {subj}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         <div className="table-wrap">

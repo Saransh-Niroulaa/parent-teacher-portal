@@ -4,6 +4,9 @@
   "private": true,
   "description": "Full-stack Parent-Teacher Portal with React, TypeScript, Express, and Node SQLite",
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "dev": "concurrently -n API,BUILD -c cyan,green \"node --watch server/index.js\" \"node scripts/build.mjs --watch\"",
     "build": "node scripts/build.mjs",
@@ -25,10 +28,8 @@
     "@types/express": "^5.0.0",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
-    "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
     "esbuild-wasm": "^0.28.2",
-    "typescript": "^5.7.3",
-    "vite": "^6.1.0"
+    "typescript": "^5.7.3"
   }
 }

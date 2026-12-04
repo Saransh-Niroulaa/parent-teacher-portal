@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { apiRequest } from '../api';
 import { Assignment, SchoolClass, Student, User } from '../types';
 import { CheckIcon, PlusIcon, TrashIcon } from './Icons';
@@ -28,6 +28,10 @@ export const AssignmentsTab: React.FC<AssignmentsTabProps> = ({
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState('2026-12-12');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setClassId(student.class_id);
+  }, [student.class_id]);
 
   const toggleSubmission = async (asg: Assignment) => {
     const nextStatus = asg.submission_status === 'Completed' ? 'Pending' : 'Completed';

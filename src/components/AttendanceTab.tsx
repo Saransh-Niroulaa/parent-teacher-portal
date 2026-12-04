@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '../api';
-import { AttendanceRecord, LeaveRequest, Student, User } from '../types';
+import { AttendanceRecord, LeaveRequest, SchoolClass, Student, User } from '../types';
 import { CheckIcon, CloseIcon } from './Icons';
 
 interface AttendanceTabProps {
   user: User;
+  classes: SchoolClass[];
   student: Student;
   allStudents: Student[];
   attendance: AttendanceRecord[];
@@ -15,6 +16,7 @@ interface AttendanceTabProps {
 
 export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   user,
+  classes,
   student,
   allStudents,
   attendance,
@@ -171,6 +173,16 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   };
 
   const classRoster = allStudents.filter((s) => s.class_id === rollClassId);
+  const classOptions = classes.length > 0
+    ? classes
+    : Array.from(new Map(allStudents.map((s) => [s.class_id, { id: s.class_id, name: s.class_name }])).values());
+
+  const counts = {
+    Present: attendance.filter((a) => a.status === 'Present').length,
+    Late: attendance.filter((a) => a.status === 'Late').length,
+    Excused: attendance.filter((a) => a.status === 'Excused').length,
+    Absent: attendance.filter((a) => a.status === 'Absent').length,
+  };
 
   return (
     <div className="asymmetric-grid">
@@ -187,9 +199,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   value={rollClassId}
                   onChange={(e) => setRollClassId(Number(e.target.value))}
                 >
-                  {Array.from(new Map(allStudents.map((s) => [s.class_id, s.class_name])).entries()).map(([cid, cname]) => (
-                    <option key={cid} value={cid}>
-                      {cname}
+                  {classOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
                     </option>
                   ))}
                 </select>
@@ -259,11 +271,18 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                         </tr>
                       );
                     })}
+                    {classRoster.length === 0 && (
+                      <tr>
+                        <td colSpan={3} style={{ padding: 20, color: 'var(--text-muted)' }}>
+                          No students enrolled in this class yet.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
               <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end' }}>
-                <button type="submit" className="btn btn-primary btn-sm" disabled={savingRoll}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingRoll || classRoster.length === 0}>
                   {savingRoll ? 'Saving...' : 'Save roll call'}
                 </button>
               </div>
@@ -274,9 +293,12 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         <div className="surface">
           <div className="surface-header">
             <h2 style={{ fontSize: '1.05rem' }}>Daily Attendance Log for {student.name}</h2>
-            <span className="num" style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              {attendance.length} recorded days
-            </span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <span className="tag tag-ok num">{counts.Present} Present</span>
+              <span className="tag tag-warn num">{counts.Late} Late</span>
+              <span className="tag tag-accent num">{counts.Excused} Excused</span>
+              <span className="tag tag-bad num">{counts.Absent} Absent</span>
+            </div>
           </div>
           <div className="table-wrap">
             <table className="data-table">

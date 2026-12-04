@@ -128,6 +128,39 @@ describe('Parent-Teacher Portal API (Clerk Integration)', () => {
     });
     assert.equal(newClassRes.status, 201);
     assert.equal(newClassRes.data.schoolClass.name, 'Grade 8C');
+
+    // Enroll a student into Grade 8C as the teacher, then remove them
+    const adminBoot = await api('/api/portal/bootstrap', { headers: adminHeader });
+    const stCreate = await api('/api/students', {
+      method: 'POST',
+      headers: newUserHeader,
+      body: JSON.stringify({
+        name: 'Temp Art Student',
+        roll_number: 'ATR-8C-001',
+        class_id: newClassRes.data.schoolClass.id,
+        parent_id: adminBoot.data.parents[0].id,
+        dob: '2012-09-09',
+      }),
+    });
+    assert.equal(stCreate.status, 201);
+
+    // Seeded teacher does NOT teach Grade 8C -> 403
+    const otherTeacherForbidden = await api(`/api/students/${stCreate.data.student.id}/summary`, {
+      headers: teacherHeader,
+    });
+    assert.equal(otherTeacherForbidden.status, 403);
+
+    const stDel = await api(`/api/students/${stCreate.data.student.id}`, {
+      method: 'DELETE',
+      headers: newUserHeader,
+    });
+    assert.equal(stDel.status, 200);
+
+    const removeClass = await api(`/api/teacher/classes/${newClassRes.data.schoolClass.id}`, {
+      method: 'DELETE',
+      headers: newUserHeader,
+    });
+    assert.equal(removeClass.status, 200);
   });
 
   it('allows a new parent to link a child by roll number and date of birth', async () => {
@@ -239,6 +272,15 @@ describe('Parent-Teacher Portal API (Clerk Integration)', () => {
     });
     assert.equal(approveLeave.status, 200);
     assert.equal(approveLeave.data.leaveRequest.status, 'Approved');
+
+    // Approving leave automatically creates an Excused attendance record for 2026-12-18
+    const attAfterApprove = await api(`/api/attendance?class_id=${diya.class_id}&date=2026-12-18`, {
+      headers: teacherHeader,
+    });
+    assert.equal(attAfterApprove.status, 200);
+    const excusedRow = attAfterApprove.data.records.find((r) => r.student_id === diya.id);
+    assert.ok(excusedRow);
+    assert.equal(excusedRow.status, 'Excused');
   });
 
   it('supports conference booking and prevents double-booking', async () => {
@@ -339,6 +381,17 @@ describe('Parent-Teacher Portal API (Clerk Integration)', () => {
     assert.ok(Array.isArray(attGet.data.records));
     assert.ok(attGet.data.records.length >= 1);
 
+    const bulkRoll = await api('/api/attendance', {
+      method: 'POST',
+      headers: teacherHeader,
+      body: JSON.stringify({
+        date: '2026-12-19',
+        records: [{ student_id: aarav.id, status: 'Late', note: 'Bus arrived late' }],
+      }),
+    });
+    assert.equal(bulkRoll.status, 200);
+    assert.equal(bulkRoll.data.count, 1);
+
     const asgRes = await api('/api/assignments', {
       method: 'POST',
       headers: teacherHeader,
@@ -357,6 +410,19 @@ describe('Parent-Teacher Portal API (Clerk Integration)', () => {
     });
     assert.equal(delAsg.status, 200);
 
+    const badSlotRes = await api('/api/conferences', {
+      method: 'POST',
+      headers: teacherHeader,
+      body: JSON.stringify({
+        date: '2026-12-21',
+        start_time: '16:00',
+        end_time: '15:20',
+        mode: 'In-Person',
+        location_or_link: 'Room 204',
+      }),
+    });
+    assert.equal(badSlotRes.status, 400);
+
     const slotRes = await api('/api/conferences', {
       method: 'POST',
       headers: teacherHeader,
@@ -369,6 +435,14 @@ describe('Parent-Teacher Portal API (Clerk Integration)', () => {
       }),
     });
     assert.equal(slotRes.status, 201);
+
+    const completeAvailable = await api(`/api/conferences/${slotRes.data.slot.id}/status`, {
+      method: 'PATCH',
+      headers: teacherHeader,
+      body: JSON.stringify({ action: 'complete' }),
+    });
+    assert.equal(completeAvailable.status, 409);
+
     const delSlot = await api(`/api/conferences/${slotRes.data.slot.id}`, {
       method: 'DELETE',
       headers: teacherHeader,

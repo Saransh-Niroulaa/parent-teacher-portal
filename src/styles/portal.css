@@ -1104,6 +1104,11 @@ textarea {
 @media (max-width: 600px) {
   .site-nav-inner {
     padding: 12px 16px;
+    flex-wrap: wrap;
+  }
+  .site-nav-links {
+    flex-wrap: wrap;
+    gap: 10px;
   }
   .landing-main {
     padding: 24px 16px 40px;

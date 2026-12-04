@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../api';
 import { SchoolClass, Student, User } from '../types';
+import { TrashIcon } from './Icons';
 
 interface DirectoryTabProps {
   user: User;
@@ -34,14 +35,32 @@ export const DirectoryTab: React.FC<DirectoryTabProps> = ({
   const [stDob, setStDob] = useState('2014-04-12');
   const [stHouse, setStHouse] = useState('Cedar');
   const [enrolling, setEnrolling] = useState(false);
+  const [rosterSearch, setRosterSearch] = useState('');
 
   useEffect(() => {
-    if (!stClassId && classes.length > 0) setStClassId(classes[0].id);
+    if (classes.length > 0 && !classes.some((c) => c.id === stClassId)) {
+      setStClassId(classes[0].id);
+    }
   }, [classes, stClassId]);
 
   useEffect(() => {
-    if (!stParentId && parents.length > 0) setStParentId(parents[0].id);
+    if (parents.length > 0 && !parents.some((p) => p.id === stParentId)) {
+      setStParentId(parents[0].id);
+    }
   }, [parents, stParentId]);
+
+  const filteredStudents = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    if (!q) return students;
+    return students.filter(
+      (st) =>
+        st.name.toLowerCase().includes(q) ||
+        st.roll_number.toLowerCase().includes(q) ||
+        st.class_name.toLowerCase().includes(q) ||
+        (st.parent_name || '').toLowerCase().includes(q) ||
+        (st.parent_email || '').toLowerCase().includes(q)
+    );
+  }, [students, rosterSearch]);
 
   const handlePublishAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +90,7 @@ export const DirectoryTab: React.FC<DirectoryTabProps> = ({
     e.preventDefault();
     setEnrolling(true);
     try {
-      await apiRequest('/api/admin/students', {
+      await apiRequest('/api/students', {
         method: 'POST',
         body: JSON.stringify({
           name: stName,
@@ -93,12 +112,32 @@ export const DirectoryTab: React.FC<DirectoryTabProps> = ({
     }
   };
 
+  const handleRemoveStudent = async (st: Student) => {
+    try {
+      await apiRequest(`/api/students/${st.id}`, { method: 'DELETE' });
+      onNotify(`Removed ${st.name} from roster`);
+      onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to remove student', true);
+    }
+  };
+
   return (
     <div className="stack">
       <div className="surface">
         <div className="surface-header">
           <h2 style={{ fontSize: '1.05rem' }}>Student and Family Roster</h2>
-          <span className="tag tag-neutral num">{students.length} enrolled</span>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              aria-label="Search student roster"
+              className="input"
+              style={{ width: 220, padding: '6px 10px', fontSize: '0.84rem' }}
+              placeholder="Search name, roll, or parent"
+              value={rosterSearch}
+              onChange={(e) => setRosterSearch(e.target.value)}
+            />
+            <span className="tag tag-neutral num">{filteredStudents.length} shown</span>
+          </div>
         </div>
         <div className="table-wrap">
           <table className="data-table">
@@ -113,7 +152,7 @@ export const DirectoryTab: React.FC<DirectoryTabProps> = ({
               </tr>
             </thead>
             <tbody>
-              {students.map((st) => (
+              {filteredStudents.map((st) => (
                 <tr key={st.id}>
                   <td className="num">{st.roll_number}</td>
                   <td>
@@ -131,13 +170,30 @@ export const DirectoryTab: React.FC<DirectoryTabProps> = ({
                       {st.parent_phone || 'None'}
                     </div>
                   </td>
-                  <td>
-                    <button type="button" className="btn btn-sm" onClick={() => onSelectStudent(st.id)}>
-                      View student
-                    </button>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" className="btn btn-sm" onClick={() => onSelectStudent(st.id)}>
+                        View student
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger-ghost btn-sm"
+                        aria-label={`Remove ${st.name}`}
+                        onClick={() => handleRemoveStudent(st)}
+                      >
+                        <TrashIcon />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
+              {filteredStudents.length === 0 && (
+                <tr>
+                  <td colSpan={6} style={{ padding: 20, color: 'var(--text-muted)' }}>
+                    No students match your search.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -202,7 +258,7 @@ export const DirectoryTab: React.FC<DirectoryTabProps> = ({
           </form>
         </div>
 
-        {user.role === 'admin' && (
+        {(user.role === 'admin' || user.role === 'teacher') && (
           <div className="surface">
             <div className="surface-header">
               <h2 style={{ fontSize: '1.05rem' }}>Enroll New Student</h2>

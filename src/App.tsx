@@ -726,6 +726,7 @@ export function App() {
                     {activeTab === 'attendance' && activeStudent && (
                       <AttendanceTab
                         user={user}
+                        classes={classes}
                         student={activeStudent}
                         allStudents={students}
                         attendance={summary?.attendance || []}
@@ -812,7 +813,11 @@ export function App() {
         )}
       </Show>
 
-      {toast && <div className={`toast ${toast.isError ? 'error' : ''}`}>{toast.msg}</div>}
+      {toast && (
+        <div role="status" aria-live="polite" className={`toast ${toast.isError ? 'error' : ''}`}>
+          {toast.msg}
+        </div>
+      )}
     </>
   );
 }

@@ -50,6 +50,7 @@ Percentages `(score / maxScore) * 100` map to:
 | `POST /api/auth/role` | Parent or Teacher | `{ role ('parent' \| 'teacher'), phone?, subject_specialty? }` | `200 { user }` · `403` admin |
 | `POST /api/parent/link-student` | Parent | `{ roll_number, dob }` | `200 { student }` · `404` no matching student |
 | `POST /api/teacher/classes` | Teacher, Admin | `{ name, room, subject? }` | `201 { schoolClass }` · `400` missing name/room |
+| `DELETE /api/teacher/classes/:classId` | Teacher, Admin | — | `200 { ok: true }` · `404` assignment not found |
 
 ### Portal Bootstrap & Student Summaries
 | Method & Path | Auth / Role | Request Body / Query | Response & Status Codes |
@@ -71,7 +72,7 @@ Percentages `(score / maxScore) * 100` map to:
 | `POST /api/attendance` | Teacher, Admin | Bulk `{ date, records: [{ student_id, status, note? }] }` or single `{ student_id, date, status, note? }` | `200 { ok: true, count }` or `{ attendance }` · `400` invalid status |
 | `POST /api/leave-requests` | Parent (own child) | `{ student_id, date_from, date_to, reason }` | `201 { leaveRequest }` · `400` missing fields or `date_to < date_from` · `403` wrong parent |
 | `GET /api/leave-requests` | Teacher, Admin | — | `200 { leaveRequests }` (pending requests sorted first) |
-| `PATCH /api/leave-requests/:id` | Teacher, Admin | `{ status ('Approved' \| 'Declined'), teacher_note? }` | `200 { leaveRequest }` · `400` invalid status · `404` missing request |
+| `PATCH /api/leave-requests/:id` | Teacher (assigned class), Admin | `{ status ('Approved' \| 'Declined'), teacher_note? }` | `200 { leaveRequest }` (auto-upserts `'Excused'` attendance when `'Approved'`) · `403` unassigned class |
 
 ### Homework Assignments
 | Method & Path | Auth / Role | Request Body / Query | Response & Status Codes |
@@ -100,7 +101,9 @@ Percentages `(score / maxScore) * 100` map to:
 | --- | --- | --- | --- |
 | `POST /api/announcements` | Teacher, Admin | `{ class_id?, title, body, priority ('Normal' \| 'Important' \| 'Urgent') }` | `201 { announcement }` |
 | `DELETE /api/announcements/:id` | Author teacher or Admin | — | `200 { ok: true }` · `403` if another teacher's post |
-| `POST /api/admin/students` | Admin | `{ name, roll_number, class_id, parent_id, dob, house? }` | `201 { student }` · `404` missing class or parent · `409` duplicate `roll_number` |
+| `POST /api/students` | Teacher (own class), Admin | `{ name, roll_number, class_id, parent_id, dob, house? }` | `201 { student }` · `403` unassigned class · `404` missing class/parent · `409` duplicate `roll_number` |
+| `POST /api/admin/students` | Admin | `{ name, roll_number, class_id, parent_id, dob, house? }` | Alias of `POST /api/students` restricted to Admin |
+| `DELETE /api/students/:id` | Teacher (own class), Admin | — | `200 { ok: true }` · `403` unassigned class · `404` missing student |
 
 ---
 

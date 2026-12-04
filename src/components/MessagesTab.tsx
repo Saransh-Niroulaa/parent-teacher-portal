@@ -14,6 +14,7 @@ export const MessagesTab: React.FC<MessagesTabProps> = ({ user, activeStudent, o
   const [messages, setMessages] = useState<Message[]>([]);
   const [contacts, setContacts] = useState<User[]>([]);
   const [selectedPeerId, setSelectedPeerId] = useState<number | null>(null);
+  const [contactFilter, setContactFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -24,11 +25,16 @@ export const MessagesTab: React.FC<MessagesTabProps> = ({ user, activeStudent, o
     const res = await apiRequest<{ messages: Message[]; contacts: User[] }>(`/api/messages${query}`);
     setMessages(res.messages);
     setContacts(res.contacts);
-    if (!selectedPeerId && res.contacts.length > 0) {
-      const defaultContact =
-        activeStudent?.homeroom_teacher_id &&
-        res.contacts.find((c) => c.id === activeStudent.homeroom_teacher_id);
-      setSelectedPeerId(defaultContact ? defaultContact.id : res.contacts[0].id);
+    if (res.contacts.length > 0) {
+      const validSelection = selectedPeerId && res.contacts.some((c) => c.id === selectedPeerId);
+      if (!validSelection) {
+        const defaultContact =
+          activeStudent?.homeroom_teacher_id &&
+          res.contacts.find((c) => c.id === activeStudent.homeroom_teacher_id);
+        setSelectedPeerId(defaultContact ? defaultContact.id : res.contacts[0].id);
+      }
+    } else {
+      setSelectedPeerId(null);
     }
     if (peerId) {
       onReadChange();
@@ -36,14 +42,14 @@ export const MessagesTab: React.FC<MessagesTabProps> = ({ user, activeStudent, o
   };
 
   useEffect(() => {
-    setLoading(true);
+    setLoading(messages.length === 0 && contacts.length === 0);
     loadMessages(selectedPeerId)
       .catch((err) => {
         onNotify(err instanceof Error ? err.message : 'Unable to load messages', true);
       })
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPeerId]);
+  }, [selectedPeerId, user.id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -69,6 +75,17 @@ export const MessagesTab: React.FC<MessagesTabProps> = ({ user, activeStudent, o
   }, [messages, user.id]);
 
   const selectedContact = contacts.find((c) => c.id === selectedPeerId) || null;
+  const visibleContacts = useMemo(() => {
+    const q = contactFilter.trim().toLowerCase();
+    if (!q) return contacts;
+    return contacts.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        (c.subject_specialty || '').toLowerCase().includes(q) ||
+        c.role.toLowerCase().includes(q)
+    );
+  }, [contacts, contactFilter]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,8 +121,16 @@ export const MessagesTab: React.FC<MessagesTabProps> = ({ user, activeStudent, o
   return (
     <div className="surface messages-layout">
       <aside className="contacts-pane" aria-label="Contacts">
-        <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
+        <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)', display: 'grid', gap: 8 }}>
           <strong style={{ fontSize: '0.9rem' }}>Contacts</strong>
+          <input
+            aria-label="Filter contacts"
+            className="input"
+            style={{ padding: '6px 10px', fontSize: '0.84rem' }}
+            placeholder="Search contacts"
+            value={contactFilter}
+            onChange={(e) => setContactFilter(e.target.value)}
+          />
         </div>
         <div style={{ overflowY: 'auto', flex: 1 }}>
           {loading && contacts.length === 0 ? (
@@ -114,7 +139,7 @@ export const MessagesTab: React.FC<MessagesTabProps> = ({ user, activeStudent, o
               <div className="skeleton" style={{ height: 42, width: '100%' }} />
             </div>
           ) : (
-            contacts.map((c) => {
+            visibleContacts.map((c) => {
               const unread = unreadByContact.get(c.id) || 0;
               return (
                 <button
@@ -138,6 +163,11 @@ export const MessagesTab: React.FC<MessagesTabProps> = ({ user, activeStudent, o
                 </button>
               );
             })
+          )}
+          {!loading && visibleContacts.length === 0 && (
+            <div style={{ padding: 16, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+              No contacts match your search.
+            </div>
           )}
         </div>
       </aside>
