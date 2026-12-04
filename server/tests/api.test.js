@@ -8,6 +8,34 @@ let server;
 let baseUrl;
 let db;
 
+const TEST_IDENTITIES = {
+  'token-parent': {
+    clerkUserId: 'user_clerk_parent_1',
+    email: 'maya.patel@family.org',
+    name: 'Maya Patel',
+  },
+  'token-teacher': {
+    clerkUserId: 'user_clerk_teacher_1',
+    email: 'j.mercer@atrium.edu',
+    name: 'Mr. Julian Mercer',
+  },
+  'token-admin': {
+    clerkUserId: 'user_clerk_admin_1',
+    email: 'admin@atrium.edu',
+    name: 'Dr. Claire Vance',
+  },
+  'token-new-user': {
+    clerkUserId: 'user_clerk_new_1',
+    email: 'new.faculty@atrium.edu',
+    name: 'New Faculty',
+  },
+  'token-parent-linker': {
+    clerkUserId: 'user_clerk_parent_linker',
+    email: 'linker.parent@family.org',
+    name: 'Linker Parent',
+  },
+};
+
 async function api(path, options = {}) {
   const res = await fetch(`${baseUrl}${path}`, {
     ...options,
@@ -22,7 +50,14 @@ async function api(path, options = {}) {
 
 before(async () => {
   db = createDb(':memory:');
-  const app = createApp(db, { serveStatic: false });
+  const app = createApp(db, {
+    serveStatic: false,
+    resolveAuth: (req) => {
+      const auth = req.headers.authorization || '';
+      const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
+      return token ? TEST_IDENTITIES[token] || null : null;
+    },
+  });
   server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
@@ -34,10 +69,11 @@ after(async () => {
   db.close();
 });
 
-describe('Parent-Teacher Portal API', () => {
-  let parentToken;
-  let teacherToken;
-  let adminToken;
+describe('Parent-Teacher Portal API (Clerk Integration)', () => {
+  const parentHeader = { Authorization: 'Bearer token-parent' };
+  const teacherHeader = { Authorization: 'Bearer token-teacher' };
+  const adminHeader = { Authorization: 'Bearer token-admin' };
+  const newUserHeader = { Authorization: 'Bearer token-new-user' };
   let parentBootstrap;
 
   it('rejects unauthenticated requests to protected endpoints', async () => {
@@ -45,36 +81,90 @@ describe('Parent-Teacher Portal API', () => {
     assert.equal(res.status, 401);
   });
 
-  it('authenticates seeded parent, teacher, and admin accounts', async () => {
-    const pRes = await api('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email: 'maya.patel@family.org', password: 'Portal@2026' }),
-    });
+  it('links Clerk identities to seeded parent, teacher, and admin accounts', async () => {
+    const pRes = await api('/api/auth/me', { headers: parentHeader });
     assert.equal(pRes.status, 200);
     assert.equal(pRes.data.user.role, 'parent');
-    parentToken = pRes.data.token;
+    assert.equal(pRes.data.user.clerk_user_id, 'user_clerk_parent_1');
 
-    const tRes = await api('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email: 'j.mercer@atrium.edu', password: 'Portal@2026' }),
-    });
+    const tRes = await api('/api/auth/me', { headers: teacherHeader });
     assert.equal(tRes.status, 200);
     assert.equal(tRes.data.user.role, 'teacher');
-    teacherToken = tRes.data.token;
 
-    const aRes = await api('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email: 'admin@atrium.edu', password: 'Portal@2026' }),
-    });
+    const aRes = await api('/api/auth/me', { headers: adminHeader });
     assert.equal(aRes.status, 200);
     assert.equal(aRes.data.user.role, 'admin');
-    adminToken = aRes.data.token;
+  });
+
+  it('provisions a brand-new Clerk user and allows role switching between parent and teacher', async () => {
+    const meRes = await api('/api/auth/me', { headers: newUserHeader });
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.data.user.role, 'parent');
+
+    const bootAsNewParent = await api('/api/portal/bootstrap', { headers: newUserHeader });
+    assert.equal(bootAsNewParent.status, 200);
+    assert.equal(bootAsNewParent.data.students.length, 0);
+
+    const badLink = await api('/api/parent/link-student', {
+      method: 'POST',
+      headers: newUserHeader,
+      body: JSON.stringify({ roll_number: 'ATR-7B-014', dob: '1999-01-01' }),
+    });
+    assert.equal(badLink.status, 404);
+
+    const roleRes = await api('/api/auth/role', {
+      method: 'POST',
+      headers: newUserHeader,
+      body: JSON.stringify({ role: 'teacher', subject_specialty: 'Art History' }),
+    });
+    assert.equal(roleRes.status, 200);
+    assert.equal(roleRes.data.user.role, 'teacher');
+    assert.equal(roleRes.data.user.subject_specialty, 'Art History');
+
+    const newClassRes = await api('/api/teacher/classes', {
+      method: 'POST',
+      headers: newUserHeader,
+      body: JSON.stringify({ name: 'Grade 8C', room: 'Studio 3', subject: 'Art History' }),
+    });
+    assert.equal(newClassRes.status, 201);
+    assert.equal(newClassRes.data.schoolClass.name, 'Grade 8C');
+  });
+
+  it('allows a new parent to link a child by roll number and date of birth', async () => {
+    const linkHeader = { Authorization: 'Bearer token-parent-linker' };
+    const appRes = await api('/api/auth/me', { headers: linkHeader });
+    assert.equal(appRes.status, 200);
+
+    const adminBoot = await api('/api/portal/bootstrap', { headers: adminHeader });
+    const unlinkedEnroll = await api('/api/admin/students', {
+      method: 'POST',
+      headers: adminHeader,
+      body: JSON.stringify({
+        name: 'Maya Jr Test',
+        roll_number: 'ATR-4A-777',
+        class_id: adminBoot.data.classes[0].id,
+        parent_id: adminBoot.data.parents[0].id,
+        dob: '2016-03-14',
+        house: 'Maple',
+      }),
+    });
+    assert.equal(unlinkedEnroll.status, 201);
+
+    const linkOk = await api('/api/parent/link-student', {
+      method: 'POST',
+      headers: linkHeader,
+      body: JSON.stringify({ roll_number: 'ATR-4A-777', dob: '2016-03-14' }),
+    });
+    assert.equal(linkOk.status, 200);
+    assert.equal(linkOk.data.student.name, 'Maya Jr Test');
+
+    const bootAfterLink = await api('/api/portal/bootstrap', { headers: linkHeader });
+    assert.equal(bootAfterLink.data.students.length, 1);
+    assert.equal(bootAfterLink.data.students[0].name, 'Maya Jr Test');
   });
 
   it('scopes parent bootstrap to only their own children', async () => {
-    const res = await api('/api/portal/bootstrap', {
-      headers: { Authorization: `Bearer ${parentToken}` },
-    });
+    const res = await api('/api/portal/bootstrap', { headers: parentHeader });
     assert.equal(res.status, 200);
     parentBootstrap = res.data;
     assert.equal(parentBootstrap.students.length, 2);
@@ -85,15 +175,11 @@ describe('Parent-Teacher Portal API', () => {
   });
 
   it('blocks a parent from accessing another family student summary', async () => {
-    const allRes = await api('/api/portal/bootstrap', {
-      headers: { Authorization: `Bearer ${teacherToken}` },
-    });
+    const allRes = await api('/api/portal/bootstrap', { headers: teacherHeader });
     const lucas = allRes.data.students.find((s) => s.name === 'Lucas Chen');
     assert.ok(lucas);
 
-    const forbidden = await api(`/api/students/${lucas.id}/summary`, {
-      headers: { Authorization: `Bearer ${parentToken}` },
-    });
+    const forbidden = await api(`/api/students/${lucas.id}/summary`, { headers: parentHeader });
     assert.equal(forbidden.status, 403);
   });
 
@@ -101,7 +187,7 @@ describe('Parent-Teacher Portal API', () => {
     const aarav = parentBootstrap.students.find((s) => s.name === 'Aarav Patel');
     const gradeRes = await api('/api/grades', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
       body: JSON.stringify({
         student_id: aarav.id,
         subject: 'Mathematics',
@@ -116,7 +202,7 @@ describe('Parent-Teacher Portal API', () => {
 
     const parentPostForbidden = await api('/api/grades', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${parentToken}` },
+      headers: parentHeader,
       body: JSON.stringify({
         student_id: aarav.id,
         subject: 'Mathematics',
@@ -126,9 +212,7 @@ describe('Parent-Teacher Portal API', () => {
     });
     assert.equal(parentPostForbidden.status, 403);
 
-    const sumRes = await api(`/api/students/${aarav.id}/summary`, {
-      headers: { Authorization: `Bearer ${parentToken}` },
-    });
+    const sumRes = await api(`/api/students/${aarav.id}/summary`, { headers: parentHeader });
     assert.equal(sumRes.status, 200);
     assert.ok(sumRes.data.grades.some((g) => g.assessment_title === 'Integration Verification Quiz'));
   });
@@ -137,7 +221,7 @@ describe('Parent-Teacher Portal API', () => {
     const diya = parentBootstrap.students.find((s) => s.name === 'Diya Patel');
     const createLeave = await api('/api/leave-requests', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${parentToken}` },
+      headers: parentHeader,
       body: JSON.stringify({
         student_id: diya.id,
         date_from: '2026-12-18',
@@ -150,7 +234,7 @@ describe('Parent-Teacher Portal API', () => {
 
     const approveLeave = await api(`/api/leave-requests/${createLeave.data.leaveRequest.id}`, {
       method: 'PATCH',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
       body: JSON.stringify({ status: 'Approved', teacher_note: 'Excused' }),
     });
     assert.equal(approveLeave.status, 200);
@@ -158,16 +242,14 @@ describe('Parent-Teacher Portal API', () => {
   });
 
   it('supports conference booking and prevents double-booking', async () => {
-    const listRes = await api('/api/conferences', {
-      headers: { Authorization: `Bearer ${parentToken}` },
-    });
+    const listRes = await api('/api/conferences', { headers: parentHeader });
     const openSlot = listRes.data.slots.find((s) => s.status === 'Available');
     assert.ok(openSlot);
 
     const aarav = parentBootstrap.students[0];
     const bookRes = await api(`/api/conferences/${openSlot.id}/book`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${parentToken}` },
+      headers: parentHeader,
       body: JSON.stringify({ student_id: aarav.id, topic: 'Winter term check-in' }),
     });
     assert.equal(bookRes.status, 200);
@@ -175,7 +257,7 @@ describe('Parent-Teacher Portal API', () => {
 
     const doubleBook = await api(`/api/conferences/${openSlot.id}/book`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${parentToken}` },
+      headers: parentHeader,
       body: JSON.stringify({ student_id: aarav.id, topic: 'Duplicate' }),
     });
     assert.equal(doubleBook.status, 409);
@@ -185,7 +267,7 @@ describe('Parent-Teacher Portal API', () => {
     const teacher = parentBootstrap.teachers[0];
     const msgRes = await api('/api/messages', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${parentToken}` },
+      headers: parentHeader,
       body: JSON.stringify({
         receiver_id: teacher.id,
         student_id: parentBootstrap.students[0].id,
@@ -194,12 +276,10 @@ describe('Parent-Teacher Portal API', () => {
     });
     assert.equal(msgRes.status, 201);
 
-    const adminBoot = await api('/api/portal/bootstrap', {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    });
+    const adminBoot = await api('/api/portal/bootstrap', { headers: adminHeader });
     const enrollRes = await api('/api/admin/students', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
+      headers: adminHeader,
       body: JSON.stringify({
         name: 'Elena Brooks',
         roll_number: 'ATR-7B-099',
@@ -214,7 +294,7 @@ describe('Parent-Teacher Portal API', () => {
 
     const badEnroll = await api('/api/admin/students', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${adminToken}` },
+      headers: adminHeader,
       body: JSON.stringify({
         name: 'Bad Student',
         roll_number: 'ATR-BAD-001',
@@ -229,24 +309,20 @@ describe('Parent-Teacher Portal API', () => {
   it('supports grade update, attendance lookup, leave date validation, and resource deletions', async () => {
     const aarav = parentBootstrap.students.find((s) => s.name === 'Aarav Patel');
 
-    // Update grade
-    const sumBefore = await api(`/api/students/${aarav.id}/summary`, {
-      headers: { Authorization: `Bearer ${parentToken}` },
-    });
+    const sumBefore = await api(`/api/students/${aarav.id}/summary`, { headers: parentHeader });
     const gradeId = sumBefore.data.grades[0].id;
     const patchRes = await api(`/api/grades/${gradeId}`, {
       method: 'PATCH',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
       body: JSON.stringify({ score: 82, remark: 'Updated after review' }),
     });
     assert.equal(patchRes.status, 200);
     assert.equal(patchRes.data.grade.score, 82);
     assert.equal(patchRes.data.grade.letter_grade, 'B-');
 
-    // Invalid leave date range
     const badLeave = await api('/api/leave-requests', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${parentToken}` },
+      headers: parentHeader,
       body: JSON.stringify({
         student_id: aarav.id,
         date_from: '2026-12-20',
@@ -256,18 +332,16 @@ describe('Parent-Teacher Portal API', () => {
     });
     assert.equal(badLeave.status, 400);
 
-    // Attendance class/date lookup
     const attGet = await api(`/api/attendance?class_id=${aarav.class_id}&date=2026-12-04`, {
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
     });
     assert.equal(attGet.status, 200);
     assert.ok(Array.isArray(attGet.data.records));
     assert.ok(attGet.data.records.length >= 1);
 
-    // Create & delete assignment
     const asgRes = await api('/api/assignments', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
       body: JSON.stringify({
         class_id: aarav.class_id,
         subject: 'Mathematics',
@@ -279,14 +353,13 @@ describe('Parent-Teacher Portal API', () => {
     assert.equal(asgRes.status, 201);
     const delAsg = await api(`/api/assignments/${asgRes.data.assignment.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
     });
     assert.equal(delAsg.status, 200);
 
-    // Create & delete open conference slot
     const slotRes = await api('/api/conferences', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
       body: JSON.stringify({
         date: '2026-12-21',
         start_time: '15:00',
@@ -298,14 +371,13 @@ describe('Parent-Teacher Portal API', () => {
     assert.equal(slotRes.status, 201);
     const delSlot = await api(`/api/conferences/${slotRes.data.slot.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
     });
     assert.equal(delSlot.status, 200);
 
-    // Create & delete announcement
     const annRes = await api('/api/announcements', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
       body: JSON.stringify({
         class_id: aarav.class_id,
         title: 'Temporary Notice',
@@ -316,9 +388,8 @@ describe('Parent-Teacher Portal API', () => {
     assert.equal(annRes.status, 201);
     const delAnn = await api(`/api/announcements/${annRes.data.announcement.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${teacherToken}` },
+      headers: teacherHeader,
     });
     assert.equal(delAnn.status, 200);
   });
 });
-

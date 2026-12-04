@@ -1,12 +1,15 @@
 import React from 'react';
+import { MoonIcon, SunIcon } from './Icons';
 
 interface LegalPageProps {
   doc: 'privacy' | 'terms';
   onBack: () => void;
   onSwitch: (doc: 'privacy' | 'terms') => void;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
 }
 
-export const LegalPage: React.FC<LegalPageProps> = ({ doc, onBack, onSwitch }) => {
+export const LegalPage: React.FC<LegalPageProps> = ({ doc, onBack, onSwitch, theme, onToggleTheme }) => {
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
       <header className="site-nav">
@@ -20,6 +23,15 @@ export const LegalPage: React.FC<LegalPageProps> = ({ doc, onBack, onSwitch }) =
             </button>
             <button type="button" className="link-btn" onClick={() => onSwitch('terms')}>
               Terms of Service
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={onToggleTheme}
+            >
+              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+              <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
             <button type="button" className="btn btn-sm" onClick={onBack}>
               Return to Portal
@@ -53,8 +65,8 @@ export const LegalPage: React.FC<LegalPageProps> = ({ doc, onBack, onSwitch }) =
               <ul>
                 <li>
                   <strong>Account records:</strong> Name, email address, role (parent, teacher, or administrator),
-                  optional phone number, optional faculty subject specialty, and a salted password hash created with
-                  Node.js scrypt.
+                  Clerk user ID, optional phone number, and optional faculty subject specialty. Sign-in credentials
+                  and session authentication are handled by Clerk.
                 </li>
                 <li>
                   <strong>Student academic records:</strong> Student name, roll number, date of birth, class assignment,
@@ -74,9 +86,9 @@ export const LegalPage: React.FC<LegalPageProps> = ({ doc, onBack, onSwitch }) =
                   the host server running this portal.
                 </li>
                 <li>
-                  Signed authentication tokens (HMAC-SHA256) are stored in your browser&apos;s <code>localStorage</code>{' '}
-                  under the key <code>atrium_portal_token</code> to keep your session active until you sign out or the
-                  token expires after 7 days.
+                  Session authentication is managed by Clerk. Your browser sends Clerk session tokens with API
+                  requests, and theme and sidebar preferences are stored in <code>localStorage</code> under{' '}
+                  <code>atrium_theme</code> and <code>atrium_sidebar_collapsed</code>.
                 </li>
                 <li>
                   This application does not include third-party advertising trackers or external analytics scripts.

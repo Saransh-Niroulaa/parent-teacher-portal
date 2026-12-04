@@ -1,80 +1,27 @@
 import React, { useState } from 'react';
-import { apiRequest } from '../api';
-import { User } from '../types';
+import { SignInButton, SignUpButton } from '@clerk/react';
+import { MoonIcon, SunIcon } from './Icons';
+
+export const INTENDED_ROLE_KEY = 'atrium_intended_role';
 
 interface LoginViewProps {
-  onSuccess: (token: string, user: User) => void;
   onOpenLegal: (doc: 'privacy' | 'terms') => void;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
 }
-
-const DEMO_ACCOUNTS = [
-  {
-    label: 'Maya Patel',
-    role: 'Parent of Aarav (7B) and Diya (4A)',
-    email: 'maya.patel@family.org',
-  },
-  {
-    label: 'Mr. Julian Mercer',
-    role: 'Teacher, Mathematics and Homeroom 7B',
-    email: 'j.mercer@atrium.edu',
-  },
-  {
-    label: 'Dr. Claire Vance',
-    role: 'Administrator, Academic Coordinator',
-    email: 'admin@atrium.edu',
-  },
-];
 
 type PreviewTab = 'grades' | 'attendance' | 'conferences';
 
-export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, onOpenLegal }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+export const LoginView: React.FC<LoginViewProps> = ({ onOpenLegal, theme, onToggleTheme }) => {
   const [previewTab, setPreviewTab] = useState<PreviewTab>('grades');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('maya.patel@family.org');
-  const [password, setPassword] = useState('Portal@2026');
-  const [role, setRole] = useState<'parent' | 'teacher'>('parent');
-  const [phone, setPhone] = useState('');
-  const [specialty, setSpecialty] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [intendedRole, setIntendedRole] = useState<'parent' | 'teacher'>(() => {
+    const saved = localStorage.getItem(INTENDED_ROLE_KEY);
+    return saved === 'teacher' ? 'teacher' : 'parent';
+  });
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
-      const payload =
-        mode === 'login'
-          ? { email, password }
-          : { name, email, password, role, phone, subject_specialty: specialty };
-      const res = await apiRequest<{ token: string; user: User }>(endpoint, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      onSuccess(res.token, res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in. Check your credentials and try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const quickDemoLogin = async (demoEmail: string) => {
-    setError('');
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ token: string; user: User }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email: demoEmail, password: 'Portal@2026' }),
-      });
-      onSuccess(res.token, res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo sign-in failed.');
-    } finally {
-      setLoading(false);
-    }
+  const selectRole = (role: 'parent' | 'teacher') => {
+    setIntendedRole(role);
+    localStorage.setItem(INTENDED_ROLE_KEY, role);
   };
 
   return (
@@ -83,13 +30,39 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, onOpenLegal }) 
         <div className="site-nav-inner">
           <span className="brand-wordmark">Atrium Academy</span>
           <nav className="site-nav-links" aria-label="Primary links">
-            <a href="#sign-in-panel">Sign In</a>
             <button type="button" className="link-btn" onClick={() => onOpenLegal('privacy')}>
               Privacy
             </button>
             <button type="button" className="link-btn" onClick={() => onOpenLegal('terms')}>
               Terms
             </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={onToggleTheme}
+            >
+              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+              <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+            </button>
+            <SignInButton mode="modal">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => localStorage.setItem(INTENDED_ROLE_KEY, intendedRole)}
+              >
+                Sign in
+              </button>
+            </SignInButton>
+            <SignUpButton mode="modal">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => localStorage.setItem(INTENDED_ROLE_KEY, intendedRole)}
+              >
+                Sign up
+              </button>
+            </SignUpButton>
           </nav>
         </div>
       </header>
@@ -98,8 +71,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, onOpenLegal }) 
         <div className="landing-hero">
           <h1>Grades, attendance, and teacher communication in one place.</h1>
           <p>
-            Parents track academic progress, submit absence notes, message teachers, and book 1-on-1 conferences.
-            Faculty manage gradebooks, daily roll calls, homework, and family outreach from the same workspace.
+            Parents view their own children&apos;s academic progress, submit absence notes, message teachers, and book
+            1-on-1 conferences. Teachers access the classes they teach, open any class roster, record grades, and take
+            daily roll call.
           </p>
         </div>
 
@@ -250,135 +224,62 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess, onOpenLegal }) 
             </div>
           </section>
 
-          <section id="sign-in-panel" className="surface auth-card" aria-label="Account sign in">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 18 }}>
-              <div>
-                <h2 style={{ fontSize: '1.3rem' }}>{mode === 'login' ? 'Sign in' : 'Create account'}</h2>
-                <p style={{ marginTop: 4, color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                  {mode === 'login' ? 'Access your family or faculty workspace.' : 'Register a parent or teacher account.'}
-                </p>
+          <section id="sign-in-panel" className="surface auth-card" aria-label="Account access">
+            <h2 style={{ fontSize: '1.3rem' }}>Access your portal</h2>
+            <p style={{ marginTop: 6, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+              Choose whether you are entering as a parent or a teacher, then sign in or create an account.
+            </p>
+
+            <div style={{ marginTop: 16 }}>
+              <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                I am signing in as
               </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  setMode(mode === 'login' ? 'register' : 'login');
-                  setError('');
-                }}
-              >
-                {mode === 'login' ? 'Register' : 'Sign in'}
-              </button>
+              <div className="role-segmented" role="group" aria-label="Select portal role">
+                <button
+                  type="button"
+                  className={`role-seg-btn ${intendedRole === 'parent' ? 'active' : ''}`}
+                  aria-pressed={intendedRole === 'parent'}
+                  onClick={() => selectRole('parent')}
+                >
+                  Parent
+                </button>
+                <button
+                  type="button"
+                  className={`role-seg-btn ${intendedRole === 'teacher' ? 'active' : ''}`}
+                  aria-pressed={intendedRole === 'teacher'}
+                  onClick={() => selectRole('teacher')}
+                >
+                  Teacher
+                </button>
+              </div>
+              <p style={{ marginTop: 8, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                {intendedRole === 'parent'
+                  ? 'Parent dashboard shows only your linked children, their grades, attendance, homework, and teacher messages.'
+                  : 'Teacher dashboard shows the classes you teach. Click any class to view and manage every student in that class.'}
+              </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="stack" style={{ gap: 13 }}>
-              {mode === 'register' && (
-                <>
-                  <div className="field">
-                    <label htmlFor="reg-name">Full name</label>
-                    <input
-                      id="reg-name"
-                      className="input"
-                      required
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Priya Sharma"
-                    />
-                  </div>
-                  <div className="form-grid">
-                    <div className="field">
-                      <label htmlFor="reg-role">Role</label>
-                      <select
-                        id="reg-role"
-                        className="select"
-                        value={role}
-                        onChange={(e) => setRole(e.target.value as 'parent' | 'teacher')}
-                      >
-                        <option value="parent">Parent or Guardian</option>
-                        <option value="teacher">Teacher or Faculty</option>
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label htmlFor="reg-phone">Phone (optional)</label>
-                      <input
-                        id="reg-phone"
-                        className="input"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="(555) 234-5678"
-                      />
-                    </div>
-                  </div>
-                  {role === 'teacher' && (
-                    <div className="field">
-                      <label htmlFor="reg-spec">Subject specialty</label>
-                      <input
-                        id="reg-spec"
-                        className="input"
-                        value={specialty}
-                        onChange={(e) => setSpecialty(e.target.value)}
-                        placeholder="Physics, Grade 8"
-                      />
-                    </div>
-                  )}
-                </>
-              )}
-
-              <div className="field">
-                <label htmlFor="auth-email">Email</label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  className="input"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="auth-password">Password</label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  className="input"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
-
-              {error && (
-                <div className="tag tag-bad" role="alert" style={{ padding: '8px 12px', whiteSpace: 'normal' }}>
-                  {error}
-                </div>
-              )}
-
-              <button type="submit" className="btn btn-primary" disabled={loading}>
-                {loading ? 'Signing in...' : mode === 'login' ? 'Sign in' : 'Create account'}
-              </button>
-            </form>
-
-            <div style={{ marginTop: 22, paddingTop: 18, borderTop: '1px solid var(--border)' }}>
-              <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-                Try a simulated demo account (password: Portal@2026)
-              </div>
-              <div className="demo-list">
-                {DEMO_ACCOUNTS.map((acc) => (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    className="demo-item"
-                    disabled={loading}
-                    onClick={() => quickDemoLogin(acc.email)}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-primary)' }}>{acc.label}</div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{acc.role}</div>
-                    </div>
-                    <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--accent)' }}>Use</span>
-                  </button>
-                ))}
-              </div>
+            <div className="stack" style={{ gap: 10, marginTop: 18 }}>
+              <SignInButton mode="modal">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: '100%' }}
+                  onClick={() => localStorage.setItem(INTENDED_ROLE_KEY, intendedRole)}
+                >
+                  Sign in as {intendedRole === 'parent' ? 'Parent' : 'Teacher'}
+                </button>
+              </SignInButton>
+              <SignUpButton mode="modal">
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ width: '100%' }}
+                  onClick={() => localStorage.setItem(INTENDED_ROLE_KEY, intendedRole)}
+                >
+                  Create {intendedRole === 'parent' ? 'Parent' : 'Teacher'} account
+                </button>
+              </SignUpButton>
             </div>
           </section>
         </div>

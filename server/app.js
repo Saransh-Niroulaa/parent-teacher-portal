@@ -2,8 +2,11 @@ import express from 'express';
 import cors from 'cors';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hashPassword, signToken, verifyPassword, verifyToken } from './auth.js';
+import { clerkMiddleware, createClerkClient, getAuth } from '@clerk/express';
 import { computeLetterGrade } from './db.js';
+
+const DEFAULT_CLERK_PUBLISHABLE_KEY =
+  'pk_test_Y29uY3JldGUtaG9ybmV0LTI5MzguY2xlcmsuYWNjb3VudHMuZGV2JA';
 
 function sanitizeUser(user) {
   if (!user) return null;
@@ -16,19 +19,120 @@ export function createApp(db, options = {}) {
   app.use(cors());
   app.use(express.json());
 
-  const requireAuth = (req, res, next) => {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-    const payload = verifyToken(token);
-    if (!payload) {
-      return res.status(401).json({ error: 'Authentication required' });
+  const publishableKey =
+    options.clerkPublishableKey ||
+    process.env.CLERK_PUBLISHABLE_KEY ||
+    process.env.VITE_CLERK_PUBLISHABLE_KEY ||
+    DEFAULT_CLERK_PUBLISHABLE_KEY;
+  const secretKey = options.clerkSecretKey ?? process.env.CLERK_SECRET_KEY ?? '';
+  const hasCustomResolver = typeof options.resolveAuth === 'function';
+  const clerkEnabled = !hasCustomResolver && Boolean(secretKey);
+
+  const clerk = clerkEnabled
+    ? createClerkClient({ publishableKey, secretKey })
+    : null;
+
+  if (clerkEnabled && clerk) {
+    app.use('/api', clerkMiddleware({ publishableKey, secretKey, clerkClient: clerk }));
+  }
+
+  const syncClerkUserToDb = async ({ clerkUserId, email, name, externalId, role }) => {
+    let user = db.prepare('SELECT * FROM users WHERE clerk_user_id = ?').get(clerkUserId);
+    if (user) return user;
+
+    if (externalId) {
+      const byExtId = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(externalId));
+      if (byExtId) {
+        db.prepare('UPDATE users SET clerk_user_id = ? WHERE id = ?').run(clerkUserId, byExtId.id);
+        return db.prepare('SELECT * FROM users WHERE id = ?').get(byExtId.id);
+      }
     }
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(payload.sub);
-    if (!user) {
-      return res.status(401).json({ error: 'User account not found' });
+
+    if (email) {
+      const normalizedEmail = String(email).trim().toLowerCase();
+      const byEmail = db.prepare('SELECT * FROM users WHERE lower(email) = lower(?)').get(normalizedEmail);
+      if (byEmail) {
+        db.prepare('UPDATE users SET clerk_user_id = ? WHERE id = ?').run(clerkUserId, byEmail.id);
+        return db.prepare('SELECT * FROM users WHERE id = ?').get(byEmail.id);
+      }
     }
-    req.user = sanitizeUser(user);
-    next();
+
+    const safeRole = ['parent', 'teacher', 'admin'].includes(role) ? role : 'parent';
+    const safeEmail = email
+      ? String(email).trim().toLowerCase()
+      : `${clerkUserId}@users.clerk.local`;
+    const safeName = (name && String(name).trim()) || safeEmail.split('@')[0] || 'Portal User';
+    const colors = ['#1E4D3B', '#8C3B2B', '#3B4D6B', '#9A5B25', '#4A5D4E'];
+    const avatarColor = colors[Math.floor(Math.random() * colors.length)];
+
+    const info = db.prepare(`
+      INSERT INTO users (clerk_user_id, name, email, password_hash, role, avatar_color, subject_specialty, phone)
+      VALUES (?, ?, ?, '', ?, ?, ?, NULL)
+    `).run(
+      clerkUserId,
+      safeName,
+      safeEmail,
+      safeRole,
+      avatarColor,
+      safeRole === 'teacher' ? 'Faculty' : null
+    );
+    return db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
+  };
+
+  const requireAuth = async (req, res, next) => {
+    try {
+      if (hasCustomResolver) {
+        const resolved = await options.resolveAuth(req);
+        if (!resolved || !resolved.clerkUserId) {
+          return res.status(401).json({ error: 'Authentication required' });
+        }
+        const localUser = await syncClerkUserToDb(resolved);
+        req.user = sanitizeUser(localUser);
+        return next();
+      }
+
+      if (!clerkEnabled || !clerk) {
+        return res.status(503).json({
+          error:
+            'CLERK_SECRET_KEY is not configured on the server. Add CLERK_SECRET_KEY to .env and restart the server.',
+        });
+      }
+
+      const auth = getAuth(req);
+      if (!auth || !auth.userId) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      let localUser = db.prepare('SELECT * FROM users WHERE clerk_user_id = ?').get(auth.userId);
+      if (!localUser) {
+        const clerkUser = await clerk.users.getUser(auth.userId);
+        const primaryEmail =
+          clerkUser.emailAddresses?.find((e) => e.id === clerkUser.primaryEmailAddressId)?.emailAddress ||
+          clerkUser.emailAddresses?.[0]?.emailAddress ||
+          null;
+        const fullName =
+          [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(' ') ||
+          clerkUser.username ||
+          primaryEmail;
+        const metaRole =
+          typeof clerkUser.publicMetadata?.role === 'string'
+            ? clerkUser.publicMetadata.role
+            : 'parent';
+
+        localUser = await syncClerkUserToDb({
+          clerkUserId: auth.userId,
+          email: primaryEmail,
+          name: fullName,
+          externalId: clerkUser.externalId,
+          role: metaRole,
+        });
+      }
+
+      req.user = sanitizeUser(localUser);
+      return next();
+    } catch (err) {
+      return next(err);
+    }
   };
 
   const requireRole = (...roles) => (req, res, next) => {
@@ -38,68 +142,126 @@ export function createApp(db, options = {}) {
     next();
   };
 
+  const ensureTeacherHasClasses = (teacherId) => {
+    const existing = db.prepare('SELECT COUNT(*) AS count FROM teacher_classes WHERE teacher_id = ?').get(teacherId);
+    if (existing.count > 0) return;
+    const allClasses = db.prepare('SELECT id FROM classes').all();
+    const userRow = db.prepare('SELECT subject_specialty FROM users WHERE id = ?').get(teacherId);
+    const subj = userRow?.subject_specialty || 'General Studies';
+    const stmt = db.prepare('INSERT OR IGNORE INTO teacher_classes (teacher_id, class_id, subject) VALUES (?, ?, ?)');
+    for (const c of allClasses) {
+      stmt.run(teacherId, c.id, subj);
+    }
+  };
+
   const canAccessStudent = (user, studentId) => {
     const student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId);
     if (!student) return { ok: false, status: 404, error: 'Student not found' };
     if (user.role === 'parent' && student.parent_id !== user.id) {
       return { ok: false, status: 403, error: 'You may only view your own child records' };
     }
+    if (user.role === 'teacher') {
+      ensureTeacherHasClasses(user.id);
+      const teaches = db
+        .prepare('SELECT 1 FROM teacher_classes WHERE teacher_id = ? AND class_id = ?')
+        .get(user.id, student.class_id);
+      if (!teaches) {
+        return { ok: false, status: 403, error: 'You may only access students in classes you teach' };
+      }
+    }
     return { ok: true, student };
   };
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'parent-teacher-portal', timestamp: new Date().toISOString() });
-  });
-
-  app.post('/api/auth/login', (req, res) => {
-    const { email, password } = req.body || {};
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required' });
-    }
-    const user = db.prepare('SELECT * FROM users WHERE lower(email) = lower(?)').get(String(email).trim());
-    if (!user || !verifyPassword(String(password), user.password_hash)) {
-      return res.status(401).json({ error: 'Invalid email or password' });
-    }
-    const token = signToken({ sub: user.id, role: user.role });
-    res.json({ token, user: sanitizeUser(user) });
-  });
-
-  app.post('/api/auth/register', (req, res) => {
-    const { name, email, password, role = 'parent', phone = null, subject_specialty = null } = req.body || {};
-    if (!name || !email || !password) {
-      return res.status(400).json({ error: 'Name, email, and password are required' });
-    }
-    if (String(password).length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
-    }
-    if (!['parent', 'teacher'].includes(role)) {
-      return res.status(400).json({ error: 'Self-registration is limited to parent or teacher accounts' });
-    }
-    const existing = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(String(email).trim());
-    if (existing) {
-      return res.status(409).json({ error: 'An account with this email already exists' });
-    }
-    const colors = ['#1E4D3B', '#8C3B2B', '#3B4D6B', '#9A5B25', '#4A5D4E'];
-    const avatarColor = colors[Math.floor(Math.random() * colors.length)];
-    const info = db.prepare(`
-      INSERT INTO users (name, email, password_hash, role, avatar_color, subject_specialty, phone)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      String(name).trim(),
-      String(email).trim().toLowerCase(),
-      hashPassword(String(password)),
-      role,
-      avatarColor,
-      role === 'teacher' ? (subject_specialty || 'Faculty') : null,
-      phone || null
-    );
-    const created = db.prepare('SELECT * FROM users WHERE id = ?').get(info.lastInsertRowid);
-    const token = signToken({ sub: created.id, role: created.role });
-    res.status(201).json({ token, user: sanitizeUser(created) });
+    res.json({
+      ok: true,
+      service: 'parent-teacher-portal',
+      clerkConfigured: clerkEnabled,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.get('/api/auth/me', requireAuth, (req, res) => {
     res.json({ user: req.user });
+  });
+
+  app.post('/api/auth/role', requireAuth, (req, res) => {
+    if (req.user.role === 'admin') {
+      return res.status(403).json({ error: 'Administrator accounts cannot change role here' });
+    }
+    const { role, phone, subject_specialty } = req.body || {};
+    if (!['parent', 'teacher'].includes(role)) {
+      return res.status(400).json({ error: 'Role must be parent or teacher' });
+    }
+
+    db.prepare(`
+      UPDATE users
+      SET role = ?,
+          phone = COALESCE(?, phone),
+          subject_specialty = ?
+      WHERE id = ?
+    `).run(
+      role,
+      phone ? String(phone).trim() : null,
+      role === 'teacher' ? (subject_specialty ? String(subject_specialty).trim() : 'Faculty') : null,
+      req.user.id
+    );
+
+    if (role === 'teacher') {
+      ensureTeacherHasClasses(req.user.id);
+    }
+
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    res.json({ user: sanitizeUser(updated) });
+  });
+
+  app.post('/api/parent/link-student', requireAuth, requireRole('parent'), (req, res) => {
+    const { roll_number, dob } = req.body || {};
+    if (!roll_number || !dob) {
+      return res.status(400).json({ error: 'roll_number and dob are required' });
+    }
+    const student = db
+      .prepare('SELECT * FROM students WHERE lower(roll_number) = lower(?) AND dob = ?')
+      .get(String(roll_number).trim(), String(dob).trim());
+    if (!student) {
+      return res.status(404).json({ error: 'No student matched that roll number and date of birth' });
+    }
+
+    db.prepare('UPDATE students SET parent_id = ? WHERE id = ?').run(req.user.id, student.id);
+    const linked = db.prepare(`
+      SELECT s.*, c.name AS class_name, c.room AS class_room, p.name AS parent_name, p.email AS parent_email
+      FROM students s
+      JOIN classes c ON s.class_id = c.id
+      JOIN users p ON s.parent_id = p.id
+      WHERE s.id = ?
+    `).get(student.id);
+    res.json({ student: linked });
+  });
+
+  app.post('/api/teacher/classes', requireAuth, requireRole('teacher', 'admin'), (req, res) => {
+    const { name, room, subject = 'General Studies' } = req.body || {};
+    if (!name || !room) {
+      return res.status(400).json({ error: 'Class name and room are required' });
+    }
+    const cleanName = String(name).trim();
+    const cleanRoom = String(room).trim();
+    const cleanSubject = String(subject).trim() || 'General Studies';
+
+    let cls = db.prepare('SELECT * FROM classes WHERE lower(name) = lower(?)').get(cleanName);
+    if (!cls) {
+      const info = db
+        .prepare('INSERT INTO classes (name, room, homeroom_teacher_id) VALUES (?, ?, ?)')
+        .run(cleanName, cleanRoom, req.user.id);
+      cls = db.prepare('SELECT * FROM classes WHERE id = ?').get(info.lastInsertRowid);
+    }
+
+    db.prepare(`
+      INSERT INTO teacher_classes (teacher_id, class_id, subject)
+      VALUES (?, ?, ?)
+      ON CONFLICT(teacher_id, class_id) DO UPDATE SET subject = excluded.subject
+    `).run(req.user.id, cls.id, cleanSubject);
+
+    res.status(201).json({ schoolClass: { ...cls, teaching_subject: cleanSubject } });
   });
 
   app.get('/api/portal/bootstrap', requireAuth, (req, res) => {
@@ -113,16 +275,45 @@ export function createApp(db, options = {}) {
       JOIN users p ON s.parent_id = p.id
     `;
 
-    const students = req.user.role === 'parent'
-      ? db.prepare(`${baseStudentSql} WHERE s.parent_id = ? ORDER BY s.name`).all(req.user.id)
-      : db.prepare(`${baseStudentSql} ORDER BY c.name, s.name`).all();
+    let students;
+    let classes;
 
-    const classes = db.prepare(`
-      SELECT c.*, u.name AS homeroom_teacher_name
-      FROM classes c
-      LEFT JOIN users u ON c.homeroom_teacher_id = u.id
-      ORDER BY c.name
-    `).all();
+    if (req.user.role === 'parent') {
+      students = db.prepare(`${baseStudentSql} WHERE s.parent_id = ? ORDER BY s.name`).all(req.user.id);
+      classes = db.prepare(`
+        SELECT c.*, u.name AS homeroom_teacher_name,
+               (SELECT COUNT(*) FROM students st WHERE st.class_id = c.id) AS student_count
+        FROM classes c
+        LEFT JOIN users u ON c.homeroom_teacher_id = u.id
+        ORDER BY c.name
+      `).all();
+    } else if (req.user.role === 'teacher') {
+      ensureTeacherHasClasses(req.user.id);
+      classes = db.prepare(`
+        SELECT c.*, u.name AS homeroom_teacher_name, tc.subject AS teaching_subject,
+               (SELECT COUNT(*) FROM students st WHERE st.class_id = c.id) AS student_count
+        FROM teacher_classes tc
+        JOIN classes c ON tc.class_id = c.id
+        LEFT JOIN users u ON c.homeroom_teacher_id = u.id
+        WHERE tc.teacher_id = ?
+        ORDER BY c.name
+      `).all(req.user.id);
+
+      students = db.prepare(`
+        ${baseStudentSql}
+        WHERE s.class_id IN (SELECT class_id FROM teacher_classes WHERE teacher_id = ?)
+        ORDER BY c.name, s.name
+      `).all(req.user.id);
+    } else {
+      classes = db.prepare(`
+        SELECT c.*, u.name AS homeroom_teacher_name,
+               (SELECT COUNT(*) FROM students st WHERE st.class_id = c.id) AS student_count
+        FROM classes c
+        LEFT JOIN users u ON c.homeroom_teacher_id = u.id
+        ORDER BY c.name
+      `).all();
+      students = db.prepare(`${baseStudentSql} ORDER BY c.name, s.name`).all();
+    }
 
     const teachers = db.prepare(`
       SELECT id, name, email, role, avatar_color, subject_specialty, phone
@@ -742,6 +933,7 @@ export function createApp(db, options = {}) {
     if (!cls) return res.status(404).json({ error: 'Selected class not found' });
     const parent = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'parent'").get(Number(parent_id));
     if (!parent) return res.status(404).json({ error: 'Selected parent account not found' });
+
     try {
       const info = db.prepare(`
         INSERT INTO students (name, roll_number, class_id, parent_id, dob, house)
@@ -773,4 +965,3 @@ export function createApp(db, options = {}) {
 
   return app;
 }
-

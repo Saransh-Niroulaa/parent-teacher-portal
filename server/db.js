@@ -1,7 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hashPassword } from './auth.js';
 
 export function computeLetterGrade(score, maxScore = 100) {
   const pct = (score / maxScore) * 100;
@@ -32,9 +31,10 @@ function initSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      clerk_user_id TEXT UNIQUE,
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
+      password_hash TEXT NOT NULL DEFAULT '',
       role TEXT NOT NULL CHECK (role IN ('parent', 'teacher', 'admin')),
       avatar_color TEXT NOT NULL DEFAULT '#1E4D3B',
       subject_specialty TEXT,
@@ -47,6 +47,14 @@ function initSchema(db) {
       name TEXT NOT NULL UNIQUE,
       room TEXT NOT NULL,
       homeroom_teacher_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS teacher_classes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      teacher_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+      subject TEXT NOT NULL DEFAULT 'Homeroom',
+      UNIQUE(teacher_id, class_id)
     );
 
     CREATE TABLE IF NOT EXISTS students (
@@ -151,13 +159,47 @@ function initSchema(db) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+
+  const userCols = db.prepare('PRAGMA table_info(users)').all();
+  if (!userCols.some((c) => c.name === 'clerk_user_id')) {
+    db.exec('ALTER TABLE users ADD COLUMN clerk_user_id TEXT;');
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_clerk_user_id ON users(clerk_user_id);');
+}
+
+function seedTeacherClassesIfEmpty(db) {
+  const tcCount = db.prepare('SELECT COUNT(*) AS count FROM teacher_classes').get().count;
+  if (tcCount > 0) return;
+
+  const classes = db.prepare('SELECT id, name, homeroom_teacher_id FROM classes').all();
+  const teachers = db.prepare("SELECT id, email, subject_specialty FROM users WHERE role = 'teacher'").all();
+  const insertTc = db.prepare(`
+    INSERT OR IGNORE INTO teacher_classes (teacher_id, class_id, subject) VALUES (?, ?, ?)
+  `);
+
+  for (const t of teachers) {
+    for (const c of classes) {
+      const subj =
+        t.email === 'j.mercer@atrium.edu'
+          ? 'Mathematics'
+          : t.email === 'e.rostova@atrium.edu'
+            ? 'Natural Sciences'
+            : t.email === 's.okafor@atrium.edu'
+              ? 'Literature and History'
+              : t.subject_specialty || 'Faculty';
+      insertTc.run(t.id, c.id, subj);
+    }
+  }
 }
 
 function seedIfEmpty(db) {
   const row = db.prepare('SELECT COUNT(*) AS count FROM users').get();
-  if (row.count > 0) return;
+  if (row.count > 0) {
+    seedTeacherClassesIfEmpty(db);
+    return;
+  }
 
-  const defaultPass = hashPassword('Portal@2026');
+  const defaultPass = '';
 
   const insertUser = db.prepare(`
     INSERT INTO users (name, email, password_hash, role, avatar_color, subject_specialty, phone)
@@ -485,5 +527,7 @@ function seedIfEmpty(db) {
     'Urgent',
     '2026-12-01 10:15:00'
   );
+
+  seedTeacherClassesIfEmpty(db);
 }
 

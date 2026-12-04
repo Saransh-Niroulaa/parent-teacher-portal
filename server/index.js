@@ -1,3 +1,9 @@
+try {
+  process.loadEnvFile?.();
+} catch {
+  // .env is optional
+}
+
 import { createDb } from './db.js';
 import { createApp } from './app.js';
 
@@ -8,4 +14,3 @@ const app = createApp(db);
 app.listen(PORT, () => {
   console.log(`Atrium Parent-Teacher Portal API listening on http://localhost:${PORT}`);
 });
-

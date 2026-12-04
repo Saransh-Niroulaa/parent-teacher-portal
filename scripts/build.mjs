@@ -2,6 +2,20 @@ import * as esbuild from 'esbuild-wasm';
 import fs from 'node:fs';
 import path from 'node:path';
 
+try {
+  process.loadEnvFile?.();
+} catch {
+  // .env is optional; defaults below supply the public Clerk publishable key
+}
+
+const DEFAULT_CLERK_PUBLISHABLE_KEY =
+  'pk_test_Y29uY3JldGUtaG9ybmV0LTI5MzguY2xlcmsuYWNjb3VudHMuZGV2JA';
+
+const publishableKey =
+  process.env.CLERK_PUBLISHABLE_KEY ||
+  process.env.VITE_CLERK_PUBLISHABLE_KEY ||
+  DEFAULT_CLERK_PUBLISHABLE_KEY;
+
 const isWatch = process.argv.includes('--watch');
 const outDir = path.join(process.cwd(), 'dist');
 const assetsDir = path.join(outDir, 'assets');
@@ -32,6 +46,7 @@ const buildOptions = {
   jsx: 'automatic',
   define: {
     'process.env.NODE_ENV': JSON.stringify(isWatch ? 'development' : 'production'),
+    'process.env.CLERK_PUBLISHABLE_KEY': JSON.stringify(publishableKey),
   },
   loader: {
     '.css': 'css',
@@ -47,4 +62,3 @@ if (isWatch) {
   console.log('Built frontend bundle to dist/');
   process.exit(0);
 }
-

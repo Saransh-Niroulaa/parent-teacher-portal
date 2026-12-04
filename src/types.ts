@@ -34,6 +34,8 @@ export interface SchoolClass {
   room: string;
   homeroom_teacher_id: number | null;
   homeroom_teacher_name?: string | null;
+  teaching_subject?: string | null;
+  student_count?: number;
 }
 
 export interface Grade {
