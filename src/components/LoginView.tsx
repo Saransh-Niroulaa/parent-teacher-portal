@@ -14,12 +14,13 @@ type PreviewTab = 'grades' | 'attendance' | 'conferences';
 
 export const LoginView: React.FC<LoginViewProps> = ({ onOpenLegal, theme, onToggleTheme }) => {
   const [previewTab, setPreviewTab] = useState<PreviewTab>('grades');
-  const [intendedRole, setIntendedRole] = useState<'parent' | 'teacher'>(() => {
+  const [intendedRole, setIntendedRole] = useState<'parent' | 'teacher' | 'admin'>(() => {
     const saved = localStorage.getItem(INTENDED_ROLE_KEY);
-    return saved === 'teacher' ? 'teacher' : 'parent';
+    if (saved === 'teacher' || saved === 'admin') return saved;
+    return 'parent';
   });
 
-  const selectRole = (role: 'parent' | 'teacher') => {
+  const selectRole = (role: 'parent' | 'teacher' | 'admin') => {
     setIntendedRole(role);
     localStorage.setItem(INTENDED_ROLE_KEY, role);
   };
@@ -234,7 +235,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenLegal, theme, onTogg
               <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 6 }}>
                 I am signing in as
               </div>
-              <div className="role-segmented" role="group" aria-label="Select portal role">
+              <div className="role-segmented role-segmented-3" role="group" aria-label="Select portal role">
                 <button
                   type="button"
                   className={`role-seg-btn ${intendedRole === 'parent' ? 'active' : ''}`}
@@ -251,11 +252,21 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenLegal, theme, onTogg
                 >
                   Teacher
                 </button>
+                <button
+                  type="button"
+                  className={`role-seg-btn ${intendedRole === 'admin' ? 'active' : ''}`}
+                  aria-pressed={intendedRole === 'admin'}
+                  onClick={() => selectRole('admin')}
+                >
+                  Admin
+                </button>
               </div>
               <p style={{ marginTop: 8, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                 {intendedRole === 'parent'
                   ? 'Parent dashboard shows only your linked children, their grades, attendance, homework, and teacher messages.'
-                  : 'Teacher dashboard shows the classes you teach. Click any class to view and manage every student in that class.'}
+                  : intendedRole === 'teacher'
+                    ? 'Teacher dashboard shows the classes you teach. Click any class to view and manage every student in that class.'
+                    : 'Admin dashboard shows school-wide metrics, class performance, faculty assignments, user roles, and student enrollment.'}
               </p>
             </div>
 
@@ -267,7 +278,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenLegal, theme, onTogg
                   style={{ width: '100%' }}
                   onClick={() => localStorage.setItem(INTENDED_ROLE_KEY, intendedRole)}
                 >
-                  Sign in as {intendedRole === 'parent' ? 'Parent' : 'Teacher'}
+                  Sign in as {intendedRole === 'parent' ? 'Parent' : intendedRole === 'teacher' ? 'Teacher' : 'Admin'}
                 </button>
               </SignInButton>
               <SignUpButton mode="modal">
@@ -277,7 +288,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onOpenLegal, theme, onTogg
                   style={{ width: '100%' }}
                   onClick={() => localStorage.setItem(INTENDED_ROLE_KEY, intendedRole)}
                 >
-                  Create {intendedRole === 'parent' ? 'Parent' : 'Teacher'} account
+                  Create {intendedRole === 'parent' ? 'Parent' : intendedRole === 'teacher' ? 'Teacher' : 'Admin'} account
                 </button>
               </SignUpButton>
             </div>

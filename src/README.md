@@ -10,7 +10,7 @@ The frontend is a React 19 + TypeScript single-page application bundled with `es
   - Handles client-side `/privacy` and `/terms` navigation via `window.history.pushState` and `popstate` events.
   - Renders skeleton loaders during Clerk initialization, bootstrap loading, and student switching.
 - [`api.ts`](api.ts) — Typed `apiRequest<T>(path, options)` wrapper around `fetch`. Attaches the live Clerk session token (`Authorization: Bearer <token>`) via `setTokenGetter` and surfaces server JSON `{ error }` messages.
-- [`types.ts`](types.ts) — TypeScript interfaces (`User`, `Student`, `SchoolClass`, `Grade`, `AttendanceRecord`, `LeaveRequest`, `Assignment`, `Announcement`, `Message`, `ConferenceSlot`, `PortalBootstrap`, `StudentSummary`).
+- [`types.ts`](types.ts) — TypeScript interfaces (`User`, `Student`, `SchoolClass`, `Grade`, `AttendanceRecord`, `LeaveRequest`, `Assignment`, `Announcement`, `Message`, `ConferenceSlot`, `PortalBootstrap`, `StudentSummary`, `AdminOverview`).
 
 ---
 
@@ -18,9 +18,10 @@ The frontend is a React 19 + TypeScript single-page application bundled with `es
 | Component | Role / Purpose |
 | --- | --- |
 | [`Icons.tsx`](components/Icons.tsx) | Minimal inline stroke SVG icons (`SendIcon`, `PlusIcon`, `TrashIcon`, `CheckIcon`, `CloseIcon`, `MenuIcon`, `SidebarIcon`, `SunIcon`, `MoonIcon`) used strictly where icons clarify actions. Zero external icon dependencies. |
-| [`LoginView.tsx`](components/LoginView.tsx) | Unauthenticated landing and sign-in screen. Includes a Parent / Teacher role selector (`atrium_intended_role`), live interactive product preview frame, Clerk `<SignInButton mode="modal">` / `<SignUpButton mode="modal">` controls, theme toggle, and Privacy/Terms links. |
+| [`LoginView.tsx`](components/LoginView.tsx) | Unauthenticated landing and sign-in screen. Includes a 3-way `Parent \| Teacher \| Admin` role selector (`atrium_intended_role`), live interactive product preview frame, Clerk `<SignInButton mode="modal">` / `<SignUpButton mode="modal">` controls, theme toggle, and Privacy/Terms links. |
 | [`LegalPage.tsx`](components/LegalPage.tsx) | Renders `/privacy` and `/terms` documentation reflecting the application's actual SQLite storage, scrypt password hashing, and `localStorage` session token behavior, with school-specific legal details marked `[DRAFT FOR REVIEW]`. |
-| [`OverviewTab.tsx`](components/OverviewTab.tsx) | For teachers/admin: interactive **Classes You Teach** cards where clicking a class displays all enrolled students with quick actions (`Select`, `Grades`, `Attendance`, `Message`) plus an **Add class** form. Also shows student KPIs, recent grades, homework, student profile, and announcements. |
+| [`AdminDashboardTab.tsx`](components/AdminDashboardTab.tsx) | Dedicated school-wide Administrator dashboard showing enrollment/faculty/attendance/grade KPIs, class performance & homeroom management, new class creation, faculty-to-class assignment controls, user role management, pending leave approval/decline, and announcement moderation. |
+| [`OverviewTab.tsx`](components/OverviewTab.tsx) | Parent & Teacher dashboards: interactive **Classes You Teach** cards and student quick actions for teachers, plus student KPIs, recent grades, homework, student profile, and announcements. |
 | [`GradesTab.tsx`](components/GradesTab.tsx) | Subject average progress bars, subject and term filters, assessment table, and inline create/edit/delete gradebook controls for teachers and administrators. |
 | [`AttendanceTab.tsx`](components/AttendanceTab.tsx) | Daily attendance table with status summary counts (`Present`, `Late`, `Excused`, `Absent`). For parents: absence/leave request form with date-range validation and status history. For teachers/admin: class & date roll-call editor (pre-loading saved records via `GET /api/attendance`) plus leave request approval/decline controls with optional notes. |
 | [`AssignmentsTab.tsx`](components/AssignmentsTab.tsx) | Homework checklist where completion status toggles per student (`Pending` / `Completed`), plus assignment creation and deletion for teachers/admin. |

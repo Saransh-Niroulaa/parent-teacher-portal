@@ -47,7 +47,7 @@ Percentages `(score / maxScore) * 100` map to:
 | --- | --- | --- | --- |
 | `GET /api/health` | Public | — | `200 { ok: true, service, clerkConfigured, timestamp }` |
 | `GET /api/auth/me` | Authenticated | — | `200 { user }` · `401` unauthenticated |
-| `POST /api/auth/role` | Parent or Teacher | `{ role ('parent' \| 'teacher'), phone?, subject_specialty? }` | `200 { user }` · `403` admin |
+| `POST /api/auth/role` | Authenticated | `{ role ('parent' \| 'teacher' \| 'admin'), phone?, subject_specialty? }` | `200 { user }` · `400` invalid role |
 | `POST /api/parent/link-student` | Parent | `{ roll_number, dob }` | `200 { student }` · `404` no matching student |
 | `POST /api/teacher/classes` | Teacher, Admin | `{ name, room, subject? }` | `201 { schoolClass }` · `400` missing name/room |
 | `DELETE /api/teacher/classes/:classId` | Teacher, Admin | — | `200 { ok: true }` · `404` assignment not found |
@@ -104,6 +104,12 @@ Percentages `(score / maxScore) * 100` map to:
 | `POST /api/students` | Teacher (own class), Admin | `{ name, roll_number, class_id, parent_id, dob, house? }` | `201 { student }` · `403` unassigned class · `404` missing class/parent · `409` duplicate `roll_number` |
 | `POST /api/admin/students` | Admin | `{ name, roll_number, class_id, parent_id, dob, house? }` | Alias of `POST /api/students` restricted to Admin |
 | `DELETE /api/students/:id` | Teacher (own class), Admin | — | `200 { ok: true }` · `403` unassigned class · `404` missing student |
+| `GET /api/admin/overview` | Admin | — | `200 { metrics, classBreakdown, faculty, users }` · `403` non-admin |
+| `POST /api/admin/classes` | Admin | `{ name, room, homeroom_teacher_id? }` | `201 { schoolClass }` · `400` missing fields · `409` duplicate name |
+| `PATCH /api/admin/classes/:id` | Admin | `{ room?, homeroom_teacher_id? }` | `200 { schoolClass }` · `404` missing class/teacher |
+| `POST /api/admin/teacher-classes` | Admin | `{ teacher_id, class_id, subject? }` | `201 { ok: true }` · `404` missing teacher/class |
+| `DELETE /api/admin/teacher-classes` | Admin | `{ teacher_id, class_id }` | `200 { ok: true }` · `404` assignment not found |
+| `PATCH /api/admin/users/:id/role` | Admin | `{ role ('parent' \| 'teacher' \| 'admin'), subject_specialty? }` | `200 { user }` · `400` invalid role · `404` missing user |
 
 ---
 

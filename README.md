@@ -51,8 +51,8 @@ A full-stack **Parent-Teacher Portal** built with React, TypeScript, Express, an
 - **Announcements & Directory:** Inspect student/family contact records, publish class-specific or school-wide announcements, and delete announcements you authored.
 
 ### Administrator
-- Everything teachers can do, across all classes and announcements.
-- **Student Enrollment:** Register new students with roll number, class, linked parent account, date of birth, and house.
+- **Dedicated Admin Dashboard:** School-wide KPI summary (enrolled students, faculty/parent counts, school attendance rate, academic average, pending leave requests, booked conferences), class performance & homeroom assignment management (`POST /api/admin/classes`, `PATCH /api/admin/classes/:id`), faculty-to-class assignment controls, user role management, pending leave approval/decline, and announcement moderation.
+- **Student Enrollment & Directory:** Register new students with roll number, class, linked parent account, date of birth, and house across any class.
 - **Cross-Faculty Conference Management:** Create conference slots on behalf of any faculty member and manage all bookings.
 
 ---
@@ -82,9 +82,10 @@ parent-teacher-portal/
     │   └── portal.css          # Design tokens, layouts, skeletons, responsive rules
     └── components/
         ├── Icons.tsx           # Minimal inline SVG action icons
-        ├── LoginView.tsx       # Landing preview, sign-in/register, 1-click demo access
+        ├── LoginView.tsx       # Landing preview, Clerk sign-in/register, 3-way role selector
         ├── LegalPage.tsx       # Privacy Policy & Terms of Service (drafts for review)
-        ├── OverviewTab.tsx     # KPI strip, recent remarks, profile, announcements
+        ├── AdminDashboardTab.tsx # Dedicated school-wide Admin dashboard, classes, faculty, users
+        ├── OverviewTab.tsx     # Parent & Teacher dashboards, class cards, KPIs, notices
         ├── GradesTab.tsx       # Subject averages + gradebook CRUD
         ├── AttendanceTab.tsx   # Daily log, bulk class roll call, leave request workflow
         ├── AssignmentsTab.tsx  # Homework checklist + staff assignment publisher
@@ -164,10 +165,11 @@ npm run typecheck
 npm run build
 npm test
 ```
-`server/tests/api.test.js` runs **11 integration tests** covering:
+`server/tests/api.test.js` runs **12 integration tests** covering:
 - Unauthenticated `401` enforcement
 - Linking Clerk identities to seeded parent, teacher, and admin accounts
-- Auto-provisioning new Clerk users, `POST /api/auth/role` switching, `POST /api/teacher/classes`, `DELETE /api/teacher/classes/:classId`, and teacher cross-class `403` isolation
+- Auto-provisioning new Clerk users, `POST /api/auth/role` switching (`parent`, `teacher`, `admin`), `POST /api/teacher/classes`, `DELETE /api/teacher/classes/:classId`, and teacher cross-class `403` isolation
+- Dedicated Admin overview (`GET /api/admin/overview`), class creation/homeroom updates, faculty class assignments, user role updates, and `403` non-admin guards
 - Parent child-linking (`POST /api/parent/link-student`) with DOB check (`404` on mismatch)
 - Parent child-scoping and `403` isolation across families
 - Grade creation, editing (`PATCH`), letter-grade computation, and parent `403` guards

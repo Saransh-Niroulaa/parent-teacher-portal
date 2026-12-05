@@ -466,4 +466,100 @@ describe('Parent-Teacher Portal API (Clerk Integration)', () => {
     });
     assert.equal(delAnn.status, 200);
   });
+
+  it('supports dedicated admin dashboard overview, class/faculty management, user role updates, and role switching to admin', async () => {
+    const parentDenied = await api('/api/admin/overview', { headers: parentHeader });
+    assert.equal(parentDenied.status, 403);
+
+    const teacherDenied = await api('/api/admin/overview', { headers: teacherHeader });
+    assert.equal(teacherDenied.status, 403);
+
+    const overviewRes = await api('/api/admin/overview', { headers: adminHeader });
+    assert.equal(overviewRes.status, 200);
+    assert.ok(overviewRes.data.metrics.totalStudents >= 4);
+    assert.ok(overviewRes.data.classBreakdown.length >= 2);
+    assert.ok(overviewRes.data.faculty.length >= 3);
+    assert.ok(overviewRes.data.users.length >= 6);
+
+    const teacher = overviewRes.data.faculty[0];
+    const createdClass = await api('/api/admin/classes', {
+      method: 'POST',
+      headers: adminHeader,
+      body: JSON.stringify({
+        name: 'Grade 9A',
+        room: 'Room 401',
+        homeroom_teacher_id: teacher.id,
+      }),
+    });
+    assert.equal(createdClass.status, 201);
+    const newClassId = createdClass.data.schoolClass.id;
+    assert.equal(createdClass.data.schoolClass.homeroom_teacher_name, teacher.name);
+
+    const dupClass = await api('/api/admin/classes', {
+      method: 'POST',
+      headers: adminHeader,
+      body: JSON.stringify({ name: 'Grade 9A', room: 'Room 402' }),
+    });
+    assert.equal(dupClass.status, 409);
+
+    const updatedClass = await api(`/api/admin/classes/${newClassId}`, {
+      method: 'PATCH',
+      headers: adminHeader,
+      body: JSON.stringify({ room: 'Room 405', homeroom_teacher_id: teacher.id }),
+    });
+    assert.equal(updatedClass.status, 200);
+    assert.equal(updatedClass.data.schoolClass.room, 'Room 405');
+
+    const secondTeacher = overviewRes.data.faculty[1];
+    const assignRes = await api('/api/admin/teacher-classes', {
+      method: 'POST',
+      headers: adminHeader,
+      body: JSON.stringify({
+        teacher_id: secondTeacher.id,
+        class_id: newClassId,
+        subject: 'Physics',
+      }),
+    });
+    assert.equal(assignRes.status, 201);
+
+    const unassignRes = await api('/api/admin/teacher-classes', {
+      method: 'DELETE',
+      headers: adminHeader,
+      body: JSON.stringify({
+        teacher_id: secondTeacher.id,
+        class_id: newClassId,
+      }),
+    });
+    assert.equal(unassignRes.status, 200);
+
+    const newUserTarget = overviewRes.data.users.find((u) => u.email === 'new.faculty@atrium.edu');
+    assert.ok(newUserTarget);
+    const rolePatch = await api(`/api/admin/users/${newUserTarget.id}/role`, {
+      method: 'PATCH',
+      headers: adminHeader,
+      body: JSON.stringify({ role: 'teacher', subject_specialty: 'Music' }),
+    });
+    assert.equal(rolePatch.status, 200);
+    assert.equal(rolePatch.data.user.role, 'teacher');
+
+    // Verify self-service role switcher supports switching into and out of Admin view
+    const switchToAdmin = await api('/api/auth/role', {
+      method: 'POST',
+      headers: newUserHeader,
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    assert.equal(switchToAdmin.status, 200);
+    assert.equal(switchToAdmin.data.user.role, 'admin');
+
+    const newUserAdminOverview = await api('/api/admin/overview', { headers: newUserHeader });
+    assert.equal(newUserAdminOverview.status, 200);
+
+    const switchBack = await api('/api/auth/role', {
+      method: 'POST',
+      headers: newUserHeader,
+      body: JSON.stringify({ role: 'parent' }),
+    });
+    assert.equal(switchBack.status, 200);
+    assert.equal(switchBack.data.user.role, 'parent');
+  });
 });

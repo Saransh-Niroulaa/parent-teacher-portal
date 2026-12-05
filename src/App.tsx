@@ -5,6 +5,7 @@ import { ConferenceSlot, PortalBootstrap, Student, StudentSummary, User } from '
 import { INTENDED_ROLE_KEY, LoginView } from './components/LoginView';
 import { LegalPage } from './components/LegalPage';
 import { OverviewTab } from './components/OverviewTab';
+import { AdminDashboardTab } from './components/AdminDashboardTab';
 import { GradesTab } from './components/GradesTab';
 import { AttendanceTab } from './components/AttendanceTab';
 import { AssignmentsTab } from './components/AssignmentsTab';
@@ -62,6 +63,7 @@ export function App() {
   const [switchingRole, setSwitchingRole] = useState<boolean>(false);
 
   // Parent child-linking form state
+  const [showLinkChild, setShowLinkChild] = useState(false);
   const [linkRoll, setLinkRoll] = useState('');
   const [linkDob, setLinkDob] = useState('');
   const [linkingChild, setLinkingChild] = useState(false);
@@ -143,7 +145,7 @@ export function App() {
     let data = await apiRequest<PortalBootstrap>('/api/portal/bootstrap');
 
     const intended = localStorage.getItem(INTENDED_ROLE_KEY);
-    if ((intended === 'parent' || intended === 'teacher') && data.user.role !== 'admin') {
+    if (intended === 'parent' || intended === 'teacher' || intended === 'admin') {
       localStorage.removeItem(INTENDED_ROLE_KEY);
       if (intended !== data.user.role) {
         await apiRequest<{ user: User }>('/api/auth/role', {
@@ -212,7 +214,7 @@ export function App() {
     }
   }, [loadBootstrap, loadStudentSummary, activeStudentId]);
 
-  const handleRoleSwitch = async (nextRole: 'parent' | 'teacher') => {
+  const handleRoleSwitch = async (nextRole: 'parent' | 'teacher' | 'admin') => {
     if (bootstrap?.user.role === nextRole) return;
     setSwitchingRole(true);
     try {
@@ -222,7 +224,8 @@ export function App() {
       });
       setActiveTab('overview');
       await loadBootstrap();
-      notify(`Switched to ${nextRole === 'parent' ? 'Parent' : 'Teacher'} view`);
+      const label = nextRole === 'admin' ? 'Admin' : nextRole === 'teacher' ? 'Teacher' : 'Parent';
+      notify(`Switched to ${label} view`);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Unable to switch role', true);
     } finally {
@@ -240,6 +243,7 @@ export function App() {
       });
       setLinkRoll('');
       setLinkDob('');
+      setShowLinkChild(false);
       await loadBootstrap();
       setActiveStudentId(res.student.id);
       notify(`Linked ${res.student.name} to your parent account`);
@@ -399,7 +403,7 @@ export function App() {
             };
 
             const navItems: { key: TabKey; label: string; badge?: number; staffOnly?: boolean }[] = [
-              { key: 'overview', label: 'Overview' },
+              { key: 'overview', label: user.role === 'admin' ? 'Admin Dashboard' : 'Overview' },
               { key: 'grades', label: 'Grades' },
               { key: 'attendance', label: 'Attendance and Leave' },
               { key: 'assignments', label: 'Homework' },
@@ -410,20 +414,24 @@ export function App() {
 
             const tabHeadings: Record<TabKey, { title: string; subtitle: string }> = {
               overview: {
-                title: isStaff
-                  ? selectedClass
-                    ? `${selectedClass.name} Overview`
-                    : 'Teacher Dashboard'
-                  : activeStudent
-                    ? `${activeStudent.name}`
-                    : 'Parent Dashboard',
-                subtitle: isStaff
-                  ? selectedClass
-                    ? `${selectedClass.teaching_subject || 'Class'} · ${selectedClass.room}`
-                    : 'Select a class to inspect students'
-                  : activeStudent
-                    ? `${activeStudent.class_name}, ${activeStudent.class_room}`
-                    : 'Your children',
+                title: user.role === 'admin'
+                  ? 'Admin Dashboard'
+                  : isStaff
+                    ? selectedClass
+                      ? `${selectedClass.name} Overview`
+                      : 'Teacher Dashboard'
+                    : activeStudent
+                      ? `${activeStudent.name}`
+                      : 'Parent Dashboard',
+                subtitle: user.role === 'admin'
+                  ? 'School-wide operations, faculty assignments, classes, and approvals'
+                  : isStaff
+                    ? selectedClass
+                      ? `${selectedClass.teaching_subject || 'Class'} · ${selectedClass.room}`
+                      : 'Select a class to inspect students'
+                    : activeStudent
+                      ? `${activeStudent.class_name}, ${activeStudent.class_room}`
+                      : 'Your children',
               },
               grades: {
                 title: 'Grades and Progress',
@@ -504,31 +512,37 @@ export function App() {
                     </nav>
 
                     <div className="sidebar-footer">
-                      {user.role !== 'admin' && (
-                        <div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 6 }}>
-                            Portal view
-                          </div>
-                          <div className="role-segmented" role="group" aria-label="Switch portal role">
-                            <button
-                              type="button"
-                              className={`role-seg-btn ${user.role === 'parent' ? 'active' : ''}`}
-                              disabled={switchingRole}
-                              onClick={() => handleRoleSwitch('parent')}
-                            >
-                              Parent
-                            </button>
-                            <button
-                              type="button"
-                              className={`role-seg-btn ${user.role === 'teacher' ? 'active' : ''}`}
-                              disabled={switchingRole}
-                              onClick={() => handleRoleSwitch('teacher')}
-                            >
-                              Teacher
-                            </button>
-                          </div>
+                      <div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 6 }}>
+                          Portal view
                         </div>
-                      )}
+                        <div className="role-segmented role-segmented-3" role="group" aria-label="Switch portal role">
+                          <button
+                            type="button"
+                            className={`role-seg-btn ${user.role === 'parent' ? 'active' : ''}`}
+                            disabled={switchingRole}
+                            onClick={() => handleRoleSwitch('parent')}
+                          >
+                            Parent
+                          </button>
+                          <button
+                            type="button"
+                            className={`role-seg-btn ${user.role === 'teacher' ? 'active' : ''}`}
+                            disabled={switchingRole}
+                            onClick={() => handleRoleSwitch('teacher')}
+                          >
+                            Teacher
+                          </button>
+                          <button
+                            type="button"
+                            className={`role-seg-btn ${user.role === 'admin' ? 'active' : ''}`}
+                            disabled={switchingRole}
+                            onClick={() => handleRoleSwitch('admin')}
+                          >
+                            Admin
+                          </button>
+                        </div>
+                      </div>
 
                       <div className="user-pill">
                         <UserButton />
@@ -577,57 +591,66 @@ export function App() {
                         </div>
                       </div>
 
-                      <div className="student-switcher">
-                        {isStaff && classes.length > 0 && (
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} aria-label="Select class">
-                            {classes.map((cls) => (
-                              <button
-                                key={cls.id}
-                                type="button"
-                                className={`child-chip ${cls.id === selectedClass?.id ? 'active' : ''}`}
-                                onClick={() => handleSelectClass(cls.id)}
-                              >
-                                <span>{cls.name}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                      {!(user.role === 'admin' && activeTab === 'overview') && (
+                        <div className="student-switcher">
+                          {isStaff && classes.length > 0 && (
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} aria-label="Select class">
+                              {classes.map((cls) => (
+                                <button
+                                  key={cls.id}
+                                  type="button"
+                                  className={`child-chip ${cls.id === selectedClass?.id ? 'active' : ''}`}
+                                  onClick={() => handleSelectClass(cls.id)}
+                                >
+                                  <span>{cls.name}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
-                        {!isStaff && students.length > 0 && (
-                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }} aria-label="Select child">
-                            {students.map((st) => (
+                          {!isStaff && students.length > 0 && (
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }} aria-label="Select child">
+                              {students.map((st) => (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  className={`child-chip ${st.id === activeStudent?.id ? 'active' : ''}`}
+                                  onClick={() => setActiveStudentId(st.id)}
+                                >
+                                  <span>{st.name}</span>
+                                  <small>{st.class_name}</small>
+                                </button>
+                              ))}
                               <button
-                                key={st.id}
                                 type="button"
-                                className={`child-chip ${st.id === activeStudent?.id ? 'active' : ''}`}
-                                onClick={() => setActiveStudentId(st.id)}
+                                className="btn btn-sm"
+                                onClick={() => setShowLinkChild((v) => !v)}
                               >
-                                <span>{st.name}</span>
-                                <small>{st.class_name}</small>
+                                {showLinkChild ? 'Close' : '+ Link child'}
                               </button>
-                            ))}
-                          </div>
-                        )}
+                            </div>
+                          )}
 
-                        {isStaff && classStudents.length > 0 && (
-                          <select
-                            aria-label="Select student in class"
-                            className="select"
-                            style={{ width: 'auto', minWidth: 190 }}
-                            value={activeStudent?.id || ''}
-                            onChange={(e) => setActiveStudentId(Number(e.target.value))}
-                          >
-                            {classStudents.map((st) => (
-                              <option key={st.id} value={st.id}>
-                                {st.name} ({st.roll_number})
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
+                          {isStaff && classStudents.length > 0 && (
+                            <select
+                              aria-label="Select student in class"
+                              className="select"
+                              style={{ width: 'auto', minWidth: 190 }}
+                              value={activeStudent?.id || ''}
+                              onChange={(e) => setActiveStudentId(Number(e.target.value))}
+                            >
+                              {classStudents.map((st) => (
+                                <option key={st.id} value={st.id}>
+                                  {st.name} ({st.roll_number})
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      )}
                     </header>
 
-                    {user.role === 'parent' && students.length === 0 && (
+                    {user.role === 'parent' && (students.length === 0 || showLinkChild) && (
                       <div className="surface" style={{ marginBottom: 20 }}>
                         <div className="surface-header">
                           <div>
@@ -694,7 +717,18 @@ export function App() {
                       </div>
                     )}
 
-                    {activeTab === 'overview' && (
+                    {activeTab === 'overview' && user.role === 'admin' && (
+                      <AdminDashboardTab
+                        currentUser={user}
+                        announcements={announcements}
+                        onSelectClass={handleSelectClass}
+                        onNavigate={(t) => selectTab(t)}
+                        onRefreshBootstrap={refreshAll}
+                        onNotify={notify}
+                      />
+                    )}
+
+                    {activeTab === 'overview' && user.role !== 'admin' && (
                       <OverviewTab
                         user={user}
                         classes={classes}

@@ -219,12 +219,9 @@ export function createApp(db, options = {}) {
   });
 
   app.post('/api/auth/role', requireAuth, (req, res) => {
-    if (req.user.role === 'admin') {
-      return res.status(403).json({ error: 'Administrator accounts cannot change role here' });
-    }
     const { role, phone, subject_specialty } = req.body || {};
-    if (!['parent', 'teacher'].includes(role)) {
-      return res.status(400).json({ error: 'Role must be parent or teacher' });
+    if (!['parent', 'teacher', 'admin'].includes(role)) {
+      return res.status(400).json({ error: 'Role must be parent, teacher, or admin' });
     }
 
     db.prepare(`
@@ -236,7 +233,11 @@ export function createApp(db, options = {}) {
     `).run(
       role,
       phone ? String(phone).trim() : null,
-      role === 'teacher' ? (subject_specialty ? String(subject_specialty).trim() : 'Faculty') : null,
+      role === 'teacher'
+        ? (subject_specialty ? String(subject_specialty).trim() : 'Faculty')
+        : role === 'admin'
+          ? 'Academic Administration'
+          : null,
       req.user.id
     );
 
@@ -1114,6 +1115,205 @@ export function createApp(db, options = {}) {
     if (!access.ok) return res.status(access.status).json({ error: access.error });
     db.prepare('DELETE FROM students WHERE id = ?').run(studentId);
     res.json({ ok: true });
+  });
+
+  app.get('/api/admin/overview', requireAuth, requireRole('admin'), (_req, res) => {
+    const totalStudents = db.prepare('SELECT COUNT(*) AS count FROM students').get().count;
+    const totalTeachers = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'teacher'").get().count;
+    const totalParents = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'parent'").get().count;
+    const totalClasses = db.prepare('SELECT COUNT(*) AS count FROM classes').get().count;
+    const pendingLeaveRequests = db.prepare("SELECT COUNT(*) AS count FROM leave_requests WHERE status = 'Pending'").get().count;
+    const bookedConferences = db.prepare("SELECT COUNT(*) AS count FROM conference_slots WHERE status = 'Booked'").get().count;
+
+    const attTotals = db.prepare(`
+      SELECT COUNT(*) AS total,
+             SUM(CASE WHEN status IN ('Present', 'Late') THEN 1 ELSE 0 END) AS attended
+      FROM attendance
+    `).get();
+    const schoolAttendanceRate = attTotals.total
+      ? Math.round(((attTotals.attended || 0) / attTotals.total) * 1000) / 10
+      : 100;
+
+    const gradeAvgRow = db.prepare(`
+      SELECT AVG((score * 100.0) / max_score) AS avg_pct FROM grades
+    `).get();
+    const schoolAverageScore = gradeAvgRow.avg_pct !== null && gradeAvgRow.avg_pct !== undefined
+      ? Math.round(gradeAvgRow.avg_pct * 10) / 10
+      : null;
+
+    const classBreakdown = db.prepare(`
+      SELECT c.id, c.name, c.room, c.homeroom_teacher_id, u.name AS homeroom_teacher_name,
+             (SELECT COUNT(*) FROM students s WHERE s.class_id = c.id) AS student_count,
+             (SELECT ROUND(AVG((g.score * 100.0) / g.max_score), 1)
+              FROM grades g JOIN students s ON g.student_id = s.id WHERE s.class_id = c.id) AS avg_score,
+             (SELECT CASE WHEN COUNT(*) = 0 THEN 100.0
+                     ELSE ROUND(SUM(CASE WHEN a.status IN ('Present', 'Late') THEN 100.0 ELSE 0 END) / COUNT(*), 1) END
+              FROM attendance a JOIN students s ON a.student_id = s.id WHERE s.class_id = c.id) AS attendance_rate
+      FROM classes c
+      LEFT JOIN users u ON c.homeroom_teacher_id = u.id
+      ORDER BY c.name
+    `).all();
+
+    const facultyRows = db.prepare(`
+      SELECT id, name, email, subject_specialty, phone
+      FROM users WHERE role = 'teacher' ORDER BY name
+    `).all();
+    const tcStmt = db.prepare(`
+      SELECT tc.class_id, c.name AS class_name, tc.subject
+      FROM teacher_classes tc JOIN classes c ON tc.class_id = c.id
+      WHERE tc.teacher_id = ? ORDER BY c.name
+    `);
+    const faculty = facultyRows.map((t) => ({
+      ...t,
+      assigned_classes: tcStmt.all(t.id),
+    }));
+
+    const users = db.prepare(`
+      SELECT id, name, email, role, subject_specialty, phone, created_at
+      FROM users ORDER BY role, name
+    `).all();
+
+    res.json({
+      metrics: {
+        totalStudents,
+        totalTeachers,
+        totalParents,
+        totalClasses,
+        schoolAttendanceRate,
+        schoolAverageScore,
+        pendingLeaveRequests,
+        bookedConferences,
+      },
+      classBreakdown,
+      faculty,
+      users,
+    });
+  });
+
+  app.post('/api/admin/classes', requireAuth, requireRole('admin'), (req, res) => {
+    const { name, room, homeroom_teacher_id = null } = req.body || {};
+    if (!name || !room) {
+      return res.status(400).json({ error: 'Class name and room are required' });
+    }
+    const cleanName = String(name).trim();
+    const existing = db.prepare('SELECT id FROM classes WHERE lower(name) = lower(?)').get(cleanName);
+    if (existing) {
+      return res.status(409).json({ error: 'A class with this name already exists' });
+    }
+    const teacherId = homeroom_teacher_id ? Number(homeroom_teacher_id) : null;
+    if (teacherId) {
+      const teacher = db.prepare("SELECT id, subject_specialty FROM users WHERE id = ? AND role = 'teacher'").get(teacherId);
+      if (!teacher) return res.status(404).json({ error: 'Selected homeroom teacher not found' });
+    }
+
+    const info = db
+      .prepare('INSERT INTO classes (name, room, homeroom_teacher_id) VALUES (?, ?, ?)')
+      .run(cleanName, String(room).trim(), teacherId);
+
+    if (teacherId) {
+      const teacher = db.prepare('SELECT subject_specialty FROM users WHERE id = ?').get(teacherId);
+      db.prepare('INSERT OR IGNORE INTO teacher_classes (teacher_id, class_id, subject) VALUES (?, ?, ?)').run(
+        teacherId,
+        info.lastInsertRowid,
+        teacher?.subject_specialty || 'Homeroom'
+      );
+    }
+
+    const created = db.prepare(`
+      SELECT c.*, u.name AS homeroom_teacher_name FROM classes c LEFT JOIN users u ON c.homeroom_teacher_id = u.id WHERE c.id = ?
+    `).get(info.lastInsertRowid);
+    res.status(201).json({ schoolClass: created });
+  });
+
+  app.patch('/api/admin/classes/:id', requireAuth, requireRole('admin'), (req, res) => {
+    const classId = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM classes WHERE id = ?').get(classId);
+    if (!existing) return res.status(404).json({ error: 'Class not found' });
+
+    const room = req.body?.room !== undefined ? String(req.body.room).trim() : existing.room;
+    const homeroomTeacherId =
+      req.body?.homeroom_teacher_id !== undefined
+        ? (req.body.homeroom_teacher_id ? Number(req.body.homeroom_teacher_id) : null)
+        : existing.homeroom_teacher_id;
+
+    if (!room) return res.status(400).json({ error: 'Room cannot be empty' });
+    if (homeroomTeacherId) {
+      const teacher = db.prepare("SELECT id, subject_specialty FROM users WHERE id = ? AND role = 'teacher'").get(homeroomTeacherId);
+      if (!teacher) return res.status(404).json({ error: 'Selected homeroom teacher not found' });
+      db.prepare('INSERT OR IGNORE INTO teacher_classes (teacher_id, class_id, subject) VALUES (?, ?, ?)').run(
+        homeroomTeacherId,
+        classId,
+        teacher.subject_specialty || 'Homeroom'
+      );
+    }
+
+    db.prepare('UPDATE classes SET room = ?, homeroom_teacher_id = ? WHERE id = ?').run(room, homeroomTeacherId, classId);
+    const updated = db.prepare(`
+      SELECT c.*, u.name AS homeroom_teacher_name FROM classes c LEFT JOIN users u ON c.homeroom_teacher_id = u.id WHERE c.id = ?
+    `).get(classId);
+    res.json({ schoolClass: updated });
+  });
+
+  app.post('/api/admin/teacher-classes', requireAuth, requireRole('admin'), (req, res) => {
+    const { teacher_id, class_id, subject = 'General Studies' } = req.body || {};
+    if (!teacher_id || !class_id) {
+      return res.status(400).json({ error: 'teacher_id and class_id are required' });
+    }
+    const teacher = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'teacher'").get(Number(teacher_id));
+    if (!teacher) return res.status(404).json({ error: 'Teacher not found' });
+    const cls = db.prepare('SELECT id FROM classes WHERE id = ?').get(Number(class_id));
+    if (!cls) return res.status(404).json({ error: 'Class not found' });
+
+    db.prepare(`
+      INSERT INTO teacher_classes (teacher_id, class_id, subject)
+      VALUES (?, ?, ?)
+      ON CONFLICT(teacher_id, class_id) DO UPDATE SET subject = excluded.subject
+    `).run(Number(teacher_id), Number(class_id), String(subject).trim() || 'General Studies');
+
+    res.status(201).json({ ok: true });
+  });
+
+  app.delete('/api/admin/teacher-classes', requireAuth, requireRole('admin'), (req, res) => {
+    const { teacher_id, class_id } = req.body || {};
+    if (!teacher_id || !class_id) {
+      return res.status(400).json({ error: 'teacher_id and class_id are required' });
+    }
+    const info = db
+      .prepare('DELETE FROM teacher_classes WHERE teacher_id = ? AND class_id = ?')
+      .run(Number(teacher_id), Number(class_id));
+    if (info.changes === 0) return res.status(404).json({ error: 'Assignment not found' });
+    res.json({ ok: true });
+  });
+
+  app.patch('/api/admin/users/:id/role', requireAuth, requireRole('admin'), (req, res) => {
+    const targetId = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(targetId);
+    if (!existing) return res.status(404).json({ error: 'User not found' });
+
+    const { role, subject_specialty } = req.body || {};
+    if (!['parent', 'teacher', 'admin'].includes(role)) {
+      return res.status(400).json({ error: 'Role must be parent, teacher, or admin' });
+    }
+
+    db.prepare(`
+      UPDATE users
+      SET role = ?,
+          subject_specialty = ?
+      WHERE id = ?
+    `).run(
+      role,
+      role === 'teacher'
+        ? (subject_specialty ? String(subject_specialty).trim() : existing.subject_specialty || 'Faculty')
+        : role === 'admin'
+          ? 'Academic Administration'
+          : null,
+      targetId
+    );
+    if (role === 'teacher') {
+      ensureTeacherHasClasses(targetId);
+    }
+    const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(targetId);
+    res.json({ user: sanitizeUser(updated) });
   });
 
   app.use('/api', (err, _req, res, _next) => {

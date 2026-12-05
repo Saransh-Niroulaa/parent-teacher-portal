@@ -166,3 +166,47 @@ export interface StudentSummary {
   assignments: Assignment[];
 }
 
+export interface AdminOverview {
+  metrics: {
+    totalStudents: number;
+    totalTeachers: number;
+    totalParents: number;
+    totalClasses: number;
+    schoolAttendanceRate: number;
+    schoolAverageScore: number | null;
+    pendingLeaveRequests: number;
+    bookedConferences: number;
+  };
+  classBreakdown: {
+    id: number;
+    name: string;
+    room: string;
+    homeroom_teacher_id: number | null;
+    homeroom_teacher_name: string | null;
+    student_count: number;
+    avg_score: number | null;
+    attendance_rate: number;
+  }[];
+  faculty: {
+    id: number;
+    name: string;
+    email: string;
+    subject_specialty: string | null;
+    phone: string | null;
+    assigned_classes: {
+      class_id: number;
+      class_name: string;
+      subject: string;
+    }[];
+  }[];
+  users: {
+    id: number;
+    name: string;
+    email: string;
+    role: UserRole;
+    subject_specialty: string | null;
+    phone: string | null;
+    created_at: string;
+  }[];
+}
+

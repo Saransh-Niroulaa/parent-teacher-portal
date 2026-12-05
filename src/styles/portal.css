@@ -550,6 +550,10 @@ textarea {
   border: 1px solid var(--border);
 }
 
+.role-segmented-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .role-seg-btn {
   padding: 8px 12px;
   border-radius: 4px;
